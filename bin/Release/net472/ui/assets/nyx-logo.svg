@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#3b0710"/>
+      <stop offset="62%" stop-color="#140407"/>
+      <stop offset="100%" stop-color="#070203"/>
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff4d63"/>
+      <stop offset="50%" stop-color="#ef233c"/>
+      <stop offset="100%" stop-color="#8b0d1f"/>
+    </linearGradient>
+    <linearGradient id="txtFill" x1="40" y1="70" x2="210" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="65%" stop-color="#ffe6ea"/>
+      <stop offset="100%" stop-color="#ffc2cb"/>
+    </linearGradient>
+    <filter id="neonRed" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="8" result="blur1"/>
+      <feGaussianBlur stdDeviation="3" result="blur2"/>
+      <feMerge>
+        <feMergeNode in="blur1"/>
+        <feMergeNode in="blur2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="ringGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Deep obsidian rounded background -->
+  <rect width="256" height="256" rx="54" fill="url(#bgGlow)"/>
+  <rect x="2" y="2" width="252" height="252" rx="52" stroke="rgba(255,82,102,0.22)" stroke-width="2"/>
+
+  <!-- Outer subtle glowing dashed reticle -->
+  <g filter="url(#ringGlow)">
+    <circle cx="128" cy="128" r="100" stroke="url(#ringGrad)" stroke-width="4.5" stroke-opacity="0.92"/>
+    <circle cx="128" cy="128" r="88" stroke="#ef233c" stroke-width="1.5" stroke-opacity="0.45" stroke-dasharray="10 7"/>
+    <!-- 4 cardinal crosshair ticks -->
+    <line x1="128" y1="14" x2="128" y2="38" stroke="#ff5c72" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="128" y1="218" x2="128" y2="242" stroke="#ff5c72" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="14" y1="128" x2="38" y2="128" stroke="#ff5c72" stroke-width="4.5" stroke-linecap="round"/>
+    <line x1="218" y1="128" x2="242" y2="128" stroke="#ff5c72" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Glowing slanted neon crimson/white "Nyx" brush-script logotype -->
+  <g filter="url(#neonRed)">
+    <!-- Red outer neon halo stroke -->
+    <g stroke="#ef233c" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <!-- N -->
+      <path d="M51 158 L70 92 L95 152 L117 90"/>
+      <!-- y -->
+      <path d="M126 117 L133 147 C135 154 143 153 150 143 L161 117"/>
+      <path d="M161 117 L144 166 C138 182 126 190 116 184 C109 180 112 169 124 162"/>
+      <!-- x -->
+      <path d="M174 117 L206 156"/>
+      <path d="M210 116 L168 157"/>
+    </g>
+    <!-- Crisp bright white neon core -->
+    <g stroke="url(#txtFill)" stroke-width="6.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <!-- N -->
+      <path d="M51 158 L70 92 L95 152 L117 90"/>
+      <!-- y -->
+      <path d="M126 117 L133 147 C135 154 143 153 150 143 L161 117"/>
+      <path d="M161 117 L144 166 C138 182 126 190 116 184 C109 180 112 169 124 162"/>
+      <!-- x -->
+      <path d="M174 117 L206 156"/>
+      <path d="M210 116 L168 157"/>
+    </g>
+  </g>
+</svg>

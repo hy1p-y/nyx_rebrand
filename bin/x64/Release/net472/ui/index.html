@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nyx Panel</title>
+  <link rel="stylesheet" href="styles.css?v=3" />
+</head>
+<body>
+  <div class="loader-shell" id="loaderShell">
+    <div class="ambient-glow" aria-hidden="true"></div>
+    <div class="spotlight" id="spotlight" aria-hidden="true"></div>
+    <canvas class="ember-canvas" id="emberCanvas" aria-hidden="true"></canvas>
+
+    <!-- Seamless Masked Crimson Torii Banner Header (exact preview parity) -->
+    <header class="hero-banner">
+      <img class="banner-img" src="assets/nyx-banner.jpg" alt="Nyx Banner" />
+      <div class="titlebar">
+        <div class="brand-mini">
+          <img class="logo-sm" src="assets/nyx-logo.svg" alt="Nyx" />
+          <span class="nyx-wordmark">NYX</span>
+        </div>
+        <button class="close-btn" id="closeBtn" type="button" title="Close" aria-label="Close">
+          <svg viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- SCREEN 1: LOGIN / REGISTER (420x584 matching preview 1:1) -->
+    <section class="screen active" id="screenLogin">
+      <div class="hero-copy">
+        <div class="logo-badge-wrap">
+          <img class="logo-lg" src="assets/nyx-logo.svg" alt="Nyx Logo" />
+        </div>
+        <h1 id="authTitle">Welcome back</h1>
+        <p class="subtitle" id="authSubtitle">Sign in to continue to <span class="nyx-glow">Nyx Panel</span></p>
+      </div>
+
+      <!-- Segmented Mode Bar with Sliding Thumb -->
+      <div class="segmented-bar" id="authModeBar">
+        <span class="seg-thumb" id="authSegThumb"></span>
+        <button type="button" class="seg-btn active" data-auth-mode="login">Sign in</button>
+        <button type="button" class="seg-btn" data-auth-mode="register">Create account</button>
+      </div>
+
+      <div class="error-banner" id="errorBanner" hidden>Enter username and password.</div>
+
+      <form class="login-form" id="loginForm" autocomplete="off" novalidate>
+        <label class="field">
+          <span>Username</span>
+          <div class="input-wrap">
+            <svg class="field-ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+            <input type="text" id="username" placeholder="Enter your username" value="nyx_user" />
+            <span class="focus-beam"></span>
+          </div>
+        </label>
+
+        <label class="field">
+          <span>Password</span>
+          <div class="input-wrap">
+            <svg class="field-ic" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
+            <input type="password" id="password" placeholder="Enter your password" value="••••••••" />
+            <button type="button" class="eye-btn" id="togglePwBtn" title="Show/hide password" aria-label="Toggle password">
+              <svg viewBox="0 0 24 24"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+            <span class="focus-beam"></span>
+          </div>
+        </label>
+
+        <!-- License Key Accordion (expands smoothly on Create account) -->
+        <div class="license-wrap" id="licenseWrap">
+          <div class="license-inner">
+            <label class="field">
+              <span>License Key</span>
+              <div class="input-wrap">
+                <svg class="field-ic" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2.5 2.5"/></svg>
+                <input type="text" id="licenseKey" placeholder="NYX-XXXX-XXXX-XXXX" />
+                <span class="focus-beam"></span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="meta-row" id="metaRow">
+          <label class="check-label">
+            <input type="checkbox" id="rememberCheck" checked />
+            <span class="check-box">
+              <svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <span>Remember session</span>
+          </label>
+          <button type="button" class="link-btn" id="forgotPwBtn">Forgot password?</button>
+        </div>
+
+        <button class="primary-btn" id="loginBtn" type="submit">
+          <span id="loginBtnText">Sign in</span>
+          <span class="spinner" id="loginSpinner" hidden></span>
+        </button>
+      </form>
+
+      <div class="foot-note">
+        <button type="button" class="foot-link" id="discordBtn">
+          <svg viewBox="0 0 24 24"><path d="M18.5 6.5A14 14 0 0 0 15 5.4l-.4.8a12 12 0 0 0-5.2 0l-.4-.8a14 14 0 0 0-3.5 1.1C3.3 9.7 2.7 12.8 3 15.9a14.4 14.4 0 0 0 4.3 2.2l.9-1.4a9 9 0 0 1-1.4-.7l.3-.2a10.4 10.4 0 0 0 9.8 0l.3.2c-.4.3-.9.5-1.4.7l.9 1.4a14.4 14.4 0 0 0 4.3-2.2c.4-3.6-.6-6.7-2.5-9.4z"/><circle cx="9.2" cy="12.6" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.6" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <span>Join Community</span>
+        </button>
+        <span class="foot-sep">•</span>
+        <span>Crimson v2.0</span>
+      </div>
+    </section>
+
+    <!-- SCREEN 2: 6-STEP PROGRESS SPLASH -->
+    <section class="screen" id="screenSplash">
+      <div class="ring-head">
+        <div class="ring-wrap">
+          <svg class="ring-svg" viewBox="0 0 64 64">
+            <circle class="ring-track" cx="32" cy="32" r="27" />
+            <circle class="ring-fill" id="ringFill" cx="32" cy="32" r="27" />
+          </svg>
+          <img class="ring-logo" src="assets/nyx-logo.svg" alt="Nyx" />
+        </div>
+        <div class="ring-titles">
+          <span class="ring-brand nyx-wordmark">NYX PANEL</span>
+          <span class="ring-status" id="splashStatus">OPEN YOUR EMULATOR</span>
+          <span class="ring-pct" id="splashPct">0%</span>
+        </div>
+      </div>
+
+      <div class="bar-track">
+        <div class="bar-fill" id="barFill"></div>
+      </div>
+
+      <div class="steps-list" id="stepsList"></div>
+    </section>
+
+    <!-- SCREEN 3: HOOKED SUCCESS -->
+    <section class="screen screen-center" id="screenHooked">
+      <svg class="check-svg" viewBox="0 0 64 64">
+        <circle class="sc-circle" cx="32" cy="32" r="28" />
+        <path class="sc-mark" d="M20 33l8.5 8.5L45 24" />
+      </svg>
+      <span class="eyebrow">NOTIFICATION</span>
+      <h2>Successfully Hooked!</h2>
+      <p class="subtitle">Nyx Panel overlay is ready. Press <kbd>INSERT</kbd> in-game to toggle visibility.</p>
+      <button class="primary-btn compact" id="doneBtn" type="button">Close Loader</button>
+    </section>
+
+    <!-- Inline Mini Toast -->
+    <div class="mini-toast" id="miniToast" hidden></div>
+  </div>
+
+  <script src="loader.js?v=3"></script>
+</body>
+</html>
