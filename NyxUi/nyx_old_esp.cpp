@@ -450,13 +450,20 @@ void NyxOldEsp_SyncFonts(const NyxUiState& s)
 void NyxOldEsp_Run(const NyxUiState& s)
 {
     if (!NyxOldEsp_Ready()) {
-        NyxOldEsp_Init();   // VMM (BstkVMM) capture/fallback, idempotent
-        if (!NyxOldEsp_Ready()) {
-            static DWORD lastLog = 0;
-            DWORD now = GetTickCount();
-            if (now - lastLog >= 1000) { lastLog = now; NyxLog("oldesp: not ready (BstkVMM attach pending)"); }
-            return;
+        // VMM bring-up (BstkVMM lookup + UVM scan) runs on a detached thread: it touch-scans
+        // process memory, and doing that on the render thread froze the whole emulator UI.
+        static std::atomic<bool> initing{false};
+        if (!initing.load() && !initing.exchange(true)) {
+            std::thread([]() {
+                bool ok = NyxOldEsp_Init();
+                FFLog("oldesp: VMM init %s (ready=%d, vm=%p)", ok ? "ok" : "FAILED", (int)NyxOldEsp_Ready(), vmPtr);
+                initing.store(false);
+            }).detach();
         }
+        static DWORD lastLog = 0;
+        DWORD now = GetTickCount();
+        if (now - lastLog >= 1000) { lastLog = now; NyxLog("oldesp: not ready (BstkVMM attach %s)", initing.load() ? "running" : "retry"); }
+        return;
     }
 
     // Guest libil2cpp base: resolved via the OLD ADB path (HD-Adb maps grep libil2cpp.so).

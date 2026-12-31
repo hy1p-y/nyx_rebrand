@@ -92,6 +92,9 @@ static void* FindPvmZ(HMODULE vmm)
     const uintptr_t end = (uintptr_t)si.lpMaximumApplicationAddress;
     if (a < 0x10000) a = 0x10000;
     MEMORY_BASIC_INFORMATION mbi;
+
+    struct Reg { uintptr_t base; size_t sz; };
+    std::vector<Reg> regs;
     while (a < end && VirtualQuery((void*)a, &mbi, sizeof(mbi)) == sizeof(mbi)) {
         const uintptr_t b = (uintptr_t)mbi.BaseAddress;
         const size_t sz = mbi.RegionSize;
@@ -99,22 +102,35 @@ static void* FindPvmZ(HMODULE vmm)
         const DWORD prot = mbi.Protect & 0xFF;
         const bool readable = prot == PAGE_READONLY || prot == PAGE_READWRITE || prot == PAGE_WRITECOPY ||
                               prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY;
-        if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && readable && !(mbi.Protect & PAGE_GUARD)) {
-            const uint8_t* p = (const uint8_t*)b;
-            __try {
-                for (size_t off = 0; off + 16 <= sz; off += 8) {
-                    if (*(const uint32_t*)(p + off) != kUvmMagic) continue;
-                    void* pVM = *(void* const*)(p + off + 8);
-                    if (!pVM || ((uintptr_t)pVM & 7)) continue;
-                    __try {
-                        const unsigned ncpu = *(const uint32_t*)((const uint8_t*)pVM + 0x38);
-                        if (ncpu >= 1 && ncpu <= 64 && getCpu(pVM, 0) != nullptr) return pVM;
-                    } __except (EXCEPTION_EXECUTE_HANDLER) {}
-                }
-            } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        }
+        if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && readable && !(mbi.Protect & PAGE_GUARD))
+            regs.push_back({ b, sz });
         a = b + sz;
     }
+    // Smallest regions first: the UVM object lives in a normal heap allocation, so it is found
+    // within milliseconds; the big ones (guest RAM mappings, GBs) are only touched if needed.
+    std::sort(regs.begin(), regs.end(), [](const Reg& x, const Reg& y) { return x.sz < y.sz; });
+    DWORD t0 = GetTickCount();
+    size_t n = 0;
+    for (const Reg& r : regs) {
+        ++n;
+        const uint8_t* p = (const uint8_t*)r.base;
+        __try {
+            for (size_t off = 0; off + 16 <= r.sz; off += 8) {
+                if (*(const uint32_t*)(p + off) != kUvmMagic) continue;
+                void* pVM = *(void* const*)(p + off + 8);
+                if (!pVM || ((uintptr_t)pVM & 7)) continue;
+                __try {
+                    const unsigned ncpu = *(const uint32_t*)((const uint8_t*)pVM + 0x38);
+                    if (ncpu >= 1 && ncpu <= 64 && getCpu(pVM, 0) != nullptr) {
+                        FFLog("oldesp: FindPvmZ hit in region %zu/%zu (size %zu KB) after %ums",
+                              n, regs.size(), r.sz / 1024, GetTickCount() - t0);
+                        return pVM;
+                    }
+                } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    FFLog("oldesp: FindPvmZ scanned %zu regions in %ums, no UVM", regs.size(), GetTickCount() - t0);
     return nullptr;
 }
 
