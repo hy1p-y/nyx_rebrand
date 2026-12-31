@@ -185,11 +185,11 @@ struct NyxUiState {
     float EnemyTimerStart       = 0.0f;
     bool ResetAfterNoEnemy      = true;
     bool StreamMode             = false;
-    bool Esprender              = true;
-    bool espran                 = false;
+    int  Esprender              = 80;   // Esprender=80  (old: ESP draw range, m) — was bool=true
+    int  espran                 = 200;  // espran=200    — was bool=false
     bool ShowTeammates          = false;
     bool IgnoreBots             = false;
-    float EspScreenSmooth       = 0.75f;
+    float EspScreenSmooth       = 1.0f; // old EspScreenSmooth=true (bool) -> fully on
     int EspMatchTimerDurationSec = 180;
 
     // Extras tab — Movement
@@ -277,11 +277,12 @@ struct NyxUiState {
     ImVec4 ESPNameColor         = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
     ImVec4 ESPHealthColor       = ImVec4(0.0f, 0.502f, 0.0f, 1.0f);
     ImVec4 ESPSkeletonColor     = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
-    ImVec4 AimTrackLineColor    = ImVec4(0.984f, 0.573f, 0.235f, 1.0f); // #FB923C
-    ImVec4 HackerTagColor       = ImVec4(0.957f, 0.247f, 0.369f, 1.0f); // #F43F5E
-    ImVec4 FOVColor             = ImVec4(0.937f, 0.137f, 0.235f, 1.0f); // #EF233C
+    // AimTrackLineColor=255,255,0,0 / HackerTagColor=255,255,0,0  -> A,R,G,B = opaque red
+    ImVec4 AimTrackLineColor    = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);       // config: 255,255,0,0
+    ImVec4 HackerTagColor       = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);       // config: 255,255,0,0
+    ImVec4 FOVColor             = ImVec4(0.937f, 0.137f, 0.235f, 1.0f); // #EF233C (config says 255,255,255,255; Aim tab, left alone)
     ImVec4 rgb                  = ImVec4(0.937f, 0.137f, 0.235f, 1.0f);
-    ImVec4 ICONCOLOR            = ImVec4(0.992f, 0.643f, 0.686f, 1.0f); // #FDA4AF
+    ImVec4 ICONCOLOR            = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);       // config: ICONCOLOR=1,1,1,1
 
     // ----------------------------------------------------------------
     // Keybinds (Win32 VK_* codes; 0 = unbound)
