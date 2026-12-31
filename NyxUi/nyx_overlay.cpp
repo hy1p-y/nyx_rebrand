@@ -60,6 +60,11 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         return true;
     switch (msg)
     {
+    // Click-through WITHOUT toggling WS_EX_TRANSPARENT at runtime: re-setting the ex-style
+    // on the layered overlay (SetWindowLongPtr + SWP_FRAMECHANGED) made the whole window
+    // (ESP included) invisible right after the menu closed. Hit-test is now dynamic.
+    case WM_NCHITTEST:
+        return g_clickable ? HTCLIENT : HTTRANSPARENT;
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN:
         SetForegroundWindow(hWnd);
@@ -85,7 +90,7 @@ static bool CreateOverlayWindow()
     g_w = GetSystemMetrics(SM_CXSCREEN);
     g_h = GetSystemMetrics(SM_CYSCREEN);
     g_hwnd = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
         wc.lpszClassName, L"NyxPanelOverlay", WS_POPUP,
         0, 0, g_w, g_h, nullptr, nullptr, g_self, nullptr);
     if (!g_hwnd) return false;
@@ -819,6 +824,16 @@ static DWORD WINAPI MainThread(LPVOID)
         }
         prevDown = down;
 
+        // Give foreground focus back to the emulator window while the menu is hidden: our
+        // overlay only grabs foreground when the menu is clicked, and the client's UI thread
+        // (which drives the ESP snapshot pump through the igBegin hook) pauses while its
+        // game window is unfocused -> snapshot froze and the ESP stopped updating.
+        if (!g_show)
+        {
+            HWND gh = (HWND)NyxEsp_GameHwnd();
+            if (gh && GetForegroundWindow() == g_hwnd) SetForegroundWindow(gh);
+        }
+
         // screen resize (resolution change while running)
         int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
         if (sw != g_w || sh != g_h) { NyxLog("screen size changed %d x %d", sw, sh); } // ignore for now
@@ -834,15 +849,7 @@ static DWORD WINAPI MainThread(LPVOID)
         static bool g_wasShown = true;
         if (!g_show && !hasToasts && !NyxEsp_Active(g_state))
         {
-            if (g_clickable)
-            {
-                g_clickable = false;
-                LONG_PTR ex = GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE);
-                ex |= WS_EX_TRANSPARENT;
-                SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, ex);
-                SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-            }
+            g_clickable = false; // WM_NCHITTEST then reports HTTRANSPARENT (no style change)
             if (g_wasShown)
             {
                 g_wasShown = false;
@@ -880,16 +887,9 @@ static DWORD WINAPI MainThread(LPVOID)
         if (!lmbDown || !g_show) g_keepClick = false;
 
         bool wantClick = g_show && (overPanel || g_keepClick || g_state.showEspEditor || io.WantCaptureMouse);
-        if (wantClick != g_clickable)
-        {
-            g_clickable = wantClick;
-            LONG_PTR ex = GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE);
-            if (g_clickable) ex &= ~WS_EX_TRANSPARENT;
-            else             ex |= WS_EX_TRANSPARENT;
-            SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, ex);
-            SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        }
+        g_clickable = wantClick;   // consumed by WM_NCHITTEST; the ex-style is never re-set
+                                   // (SetWindowLongPtr+SWP_FRAMECHANGED on the layered window
+                                   // made the overlay invisible after the menu closed)
 
         if (!g_clickable)
         {

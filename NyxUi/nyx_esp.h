@@ -18,3 +18,4 @@ void  NyxEsp_ClientPump(void);   // call from Hooked_igBegin (client UI thread)
 void  NyxEsp_RequestConnect(void);// ask the pump to invoke the client Connect handler
 void* NyxEsp_Settings(void);     // last settings ptr fetched by the pump (may be null)
 void* NyxEsp_UiState(void);      // last UiState ptr fetched by the pump (may be null)
+void* NyxEsp_GameHwnd(void);     // main emulator/game window (for focus restore)

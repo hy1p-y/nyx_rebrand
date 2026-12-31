@@ -208,6 +208,7 @@ static bool ReadSnapshot(EspSnapshot& s)
 struct GameRect { float x = 0, y = 0, w = 0, h = 0; };
 static GameRect g_rect;
 static DWORD    g_rectTick = 0;
+static HWND     g_gameHwnd = nullptr;
 
 struct RectSearch { DWORD pid; HWND best; long long area; int w, h; };
 
@@ -245,6 +246,7 @@ static void UpdateGameRect()
         g_rect.y = (float)tl.y;
         g_rect.w = (float)rs.w;
         g_rect.h = (float)rs.h;
+        g_gameHwnd = rs.best;
     }
 }
 
@@ -380,6 +382,8 @@ static void DrawOldBoxV2(ImDrawList* dl, float XBox, float YBox, float WBox, flo
 }
 
 } // namespace
+
+void* NyxEsp_GameHwnd() { return (void*)g_gameHwnd; }
 
 // ---------------------------------------------------------------- client-thread pump
 // CRASH FIX: NyxCli.dll is a managed (NativeAOT) module. Calling any of its functions from
