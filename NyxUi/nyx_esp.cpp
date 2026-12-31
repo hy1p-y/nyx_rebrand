@@ -35,10 +35,16 @@
 #include <algorithm>
 #include <vector>
 
+#include "imgui_settings.h"   // old fork's namespace font (second_font / noto_reg) — reused, not redeclared
 #include "imgui.h"
 #include "imgui_internal.h"   // ImBezierCubicCalc / ImTextCharFromUtf8 / ImLerp / ImMax (old main.h pulled these in too)
 #include "nyx_ui_imgui.h"
 #include "nyx_esp.h"
+#include <iostream>           // oldesp/Unity.hh uses std::cout
+#pragma warning(push)
+#pragma warning(disable: 4312) // copied oldesp/Vector3.hpp ToChar() casts int -> const char*
+#include "oldesp/Unity.hh"    // Vector2, Vector3, Matrix4x4, WorldToScreen, WorldToScreenImVec2 (old panel copies)
+#pragma warning(pop)
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -419,6 +425,53 @@ bool NyxEsp_Active(const NyxUiState& s)
            s.ESPHealthText || s.ESPSkeleton || s.espdistance || s.EspWeapon;
 }
 
+// ============================================================================
+// OLD-PANEL ESP SHIM
+// oldesp/esp_old_block.inc is the byte-identical ESP drawing block of the old
+// panel (D:\free fire panel\Nyx Panel\examples\example_win32_directx11\main.cpp
+// lines 1029..1419, sha1 a845f5b4334f806c3b97974b7926464bebb67fa9). It is
+// compiled unmodified inside the per-entity loop of NyxEsp_Render. This section
+// recreates every global / type / helper the old block expects with the OLD
+// names and types, fed from NyxUiState + the snapshot once per frame.
+// ============================================================================
+static bool  ESPLine           = false;
+static bool  ESPInfo           = false;
+static bool  ESPBoxV1          = false;
+static bool  ESPBoxV2          = false;
+static bool  ESPBoxFILLED      = false;
+static bool  ESPBones          = false;
+static bool  RgbMode           = false;
+static bool  ShowInvis         = true;
+static float maxDistance       = 80.f;
+static float EsplineWidth      = 1.5f;
+static int   lineType          = 0;
+static int   lineType1         = 0;
+static float rgbSpeed          = 1.0f;
+static ImVec4 boxColornormalv1 = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 boxColornormalv2 = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 boxColor          = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 boxColorFilled    = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 lineColorEnemy    = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 lineColorTeam     = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
+static ImVec4 bonesColor        = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 nameColor         = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 distanciaColor    = ImVec4(1.f, 1.f, 1.f, 1.0f);
+static ImVec4 healthcolor       = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
+static ImVec4 lowHealthColor    = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
+
+// Old name-reading chain (Offset.hpp / Complementos.h ReadStringZ2). The snapshot has
+// no player names, so ReadZ always fails and the old code keeps its own "[BOT]" default.
+static constexpr uintptr_t Player_Name = 0;
+template <class T> static bool ReadZ(uintptr_t, T&) { return false; }
+static uintptr_t StrLenOff()   { return 0; }
+static uintptr_t StrCharsOff() { return 0; }
+static std::string ReadStringZ2(uintptr_t, int, bool = false) { return std::string(); }
+
+// Old FindFontForChar: ASCII name chars resolve to noto_reg (our espFontName/body font).
+static ImFont* FindFontForChar(ImWchar) {
+    return font::noto_reg ? font::noto_reg : font::second_font;
+}
+
 void NyxEsp_Render(const NyxUiState& s)
 {
     if (!NyxEsp_Active(s)) return;
@@ -458,489 +511,146 @@ void NyxEsp_Render(const NyxUiState& s)
     }
 
     const GameInfo& g = snap.g;
-    const float sx = g_rect.w / (float)g.W;
-    const float sy = g_rect.h / (float)g.H;
 
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
-    dl->PushClipRect(ImVec2(g_rect.x, g_rect.y), ImVec2(g_rect.x + g_rect.w, g_rect.y + g_rect.h), true);
-    ImDrawList* vList = dl;   // the old block's name for its ImDrawList
+    // ---- old globals, set from g_state once per frame (same names/types as old main.cpp) ----
+    ESPLine          = s.ESPLine;
+    ESPBoxV1         = s.ESPBox && s.ESPBoxStyle == 1;
+    ESPBoxV2         = s.ESPBox && s.ESPBoxStyle != 1;
+    ESPBoxFILLED     = false;
+    ESPBones         = s.ESPSkeleton;
+    ESPInfo          = s.ESPInformation || s.ESPHealth || s.espdistance || s.ESPName;
+    RgbMode          = s.ESPRGB;
+    rgbSpeed         = s.rgbSpeed;
+    EsplineWidth     = 1.5f;
+    lineType         = s.ESPLinePosition;
+    lineType1        = 0;
+    maxDistance      = 80.f;
+    boxColornormalv1 = s.ESPBoxColor;
+    boxColornormalv2 = s.ESPBoxColor;
+    boxColorFilled   = s.ESPBoxColor;
+    lineColorEnemy   = s.ESPLineColor;
+    lineColorTeam    = s.ESPLineColor;
+    bonesColor       = s.ESPSkeletonColor;
+    nameColor        = s.ESPNameColor;
+    distanciaColor   = s.ESPNameColor;
+    healthcolor      = s.ESPHealthColor;
+    lowHealthColor   = s.ESPHealthColor;
+    ShowInvis        = true;
 
-    // ================================================================================
-    // VERBATIM port of the OLD panel's per-player ESP block
-    // (D:\free fire panel\Nyx Panel\examples\example_win32_directx11\main.cpp
-    //  lines ~1029-1419). The old globals are mapped onto NyxUiState here and every old
-    //  local name is kept, so the drawing code below is line-for-line the old code.
-    // ================================================================================
-    const bool  ESPLine      = s.ESPLine;                              // old global ESPLine
-    const bool  ESPBoxV1     = s.ESPBox && s.ESPBoxStyle == 1;         // old ESPBoxV1 ("ESP Box" = plain 1.5 px rect)
-    const bool  ESPBoxV2     = s.ESPBox && s.ESPBoxStyle != 1;         // old ESPBoxV2 (cornered box + shadow glow)
-    const bool  ESPBones     = s.ESPSkeleton;                          // old ESPBones
-    const bool  ESPInfo      = s.ESPInformation || s.ESPName || s.espdistance || s.ESPHealth; // old ESPInfo
-    const bool  RgbMode      = s.ESPRGB;                               // old RgbMode
-    const float rgbSpeed     = s.rgbSpeed;                             // old float rgbSpeed
-    const float EsplineWidth = 1.5f;                                   // old static float EsplineWidth = 1.5f
-    const int   lineType     = s.ESPLinePosition;                      // old int lineType (0 top, 1 center, 2 bottom)
-    const int   lineType1    = 0;                                      // old int lineType1 = 0 (straight snap line)
-    const float maxDistance  = 80.f;                                   // old static float maxDistance (config Esprender)
-    const ImVec4 boxColornormalv1 = s.ESPBoxColor;                     // old boxColornormalv1
-    const ImVec4 boxColornormalv2 = s.ESPBoxColor;                     // old boxColornormalv2
-    const ImVec4 lineColorEnemy   = s.ESPLineColor;                    // old lineColorEnemy
-    const ImVec4 bonesColor       = s.ESPSkeletonColor;                // old bonesColor
-    const ImVec4 nameColor        = s.ESPNameColor;                    // old nameColor
-    const ImVec4 distanciaColor   = s.ESPNameColor;                    // old distanciaColor (state has no separate distance colour)
-    const ImVec4 healthcolor      = s.ESPHealthColor;                  // old healthcolor
-    const bool  ESPBoxFILLED      = false;                             // old ESPBoxFILLED (no state field; see note below)
-    ImVec4 boxColor = ImVec4(1.f, 1.f, 1.f, 1.0f);                     // old global boxColor (written by the ESPBoxV2 RGB branch)
+    // ---- old fonts: font::second_font (Poppins 18, distance) / font::noto_reg (Noto 16, name) ----
+    // (namespace font comes from the old fork's imgui/imgui_settings.h, reused not redeclared)
+    {
+        ImFont* fb = nullptr;
+        if (ImGui::GetIO().Fonts && ImGui::GetIO().Fonts->Fonts.Size > 0)
+            fb = ImGui::GetIO().Fonts->Fonts[0];
+        font::second_font = s.espFontDist ? s.espFontDist : (s.fontSmall ? s.fontSmall : fb);
+        font::noto_reg    = s.espFontName ? s.espFontName : (s.fontBody ? s.fontBody : font::second_font);
+        if (!font::second_font) font::second_font = font::noto_reg;
+        if (!font::noto_reg)    font::noto_reg    = font::second_font;
+        if (!font::second_font) font::second_font = ImGui::GetFont();
+        if (!font::noto_reg)    font::noto_reg    = font::second_font;
+    }
 
-    ImFont* fName = s.espFontName ? s.espFontName : s.fontBody;   // old: FindFontForChar(ascii) -> font::noto_reg (16)
-    ImFont* fDist = s.espFontDist ? s.espFontDist : s.fontSmall;  // old: font::second_font (Poppins 18)
+    // ---- per-frame locals the old main.cpp computed before the per-entity block ----
+    int width  = snap.g.W;
+    int height = snap.g.H;
+    int x      = (int)g_rect.x;
+    int y      = (int)g_rect.y;
+    int clientX = x;
+    int clientY = y;
+    int emulatorWidth  = width;
+    int emulatorHeight = height;
+    float g_windowWidth  = (float)width;
+    float g_windowHeight = (float)height;
+    Matrix4x4 viewMatrix;
+    memcpy(&viewMatrix, g.m, sizeof(viewMatrix));   // 16 sequential floats = m00..m33
+    Vector3 mainPos(g.lx, g.ly, g.lz);              // local player world position
 
     for (int ei = 0; ei < snap.n; ++ei)
     {
         const BoneEnt& E = snap.ents[ei];
 
-        // old: DistanceA = Vector3::Distance(mainPos, bonePositions.HeadV3);
-        const float dx = E.bone[0][0] - g.lx, dy = E.bone[0][1] - g.ly, dz = E.bone[0][2] - g.lz;
-        const float DistanceA = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (!std::isfinite(DistanceA) || !(DistanceA > 1.5f)) continue;   // old: v172 1.5 m floor
+        bool isKnocked  = E.knocked;   // old: Player_ShadowBase->XPose == 8
+        bool IsTeam     = false;       // snapshot carries enemies only
+        bool isVisible  = true;        // ShowInvis == true -> old invis gate never skips
+        int  EspHealthInt = E.hp;      // old hp chain value (0 = unreadable)
+        bool hpOk       = (EspHealthInt != 0);
+        uintptr_t entity = 0;          // old entity ptr; ReadZ stub always fails
 
-        // old: WorldToScreenImVec2(viewMatrix, bonePositions.<bone>V3, width, height) per bone.
-        // The snapshot already holds screen-space joints (W2S), sx/sy maps them onto the
-        // emulator client rect exactly like the old x/y pixel offsets did.
-        ImVec2 pt[kBoneCount];
-        bool   ok[kBoneCount];
-        for (int i = 0; i < kBoneCount; ++i)
-        {
-            ImVec2 w = W2S(g.m, E.bone[i], g.W, g.H);
-            pt[i] = ImVec2(w.x * sx, w.y * sy);
-            ok[i] = (w.x > 0.0f && w.y > 0.0f);
-        }
-        // old: Head and Root bones must both have been read (root ~= the feet)
-        if (!ok[0] || (!ok[9] && !ok[10])) continue;
+        struct BonePositions {
+            Vector3 RootV3, HeadV3, NeckV3, HipV3, RightShoulderV3, LeftShoulderV3;
+            Vector3 RightElbowV3, LeftElbowV3, RightWristV3, LeftWristV3, RightFootV3, LeftFootV3;
+        } bonePositions; // Local to for-loop
 
-        auto headScreenPos          = pt[0];   // old: W2S(HeadV3)          new joint 0   (0x38)
-        auto NeckScreenPos          = pt[1];   // old: W2S(NeckV3)          new joint 1   (0x44)
-        auto HipScreenPos           = pt[6];   // old: W2S(HipV3)           new joint 6   (0x80)
-        auto RightShoulderScreenPos = pt[12];  // old: W2S(RightShoulderV3) new joint 12  (0xc8)
-        auto RightElbowScreenPos    = pt[17];  // old: W2S(RightElbowV3)    new joint 17  (0x104)
-        auto RightWristScreenPos    = pt[15];  // old: W2S(RightWristV3)    new joint 15  (0xec)
-        auto LeftShoulderScreenPos  = pt[13];  // old: W2S(LeftShoulderV3)  new joint 13  (0xd4)
-        auto LeftElbowScreenPos     = pt[16];  // old: W2S(LeftElbowV3)     new joint 16  (0xf8)
-        auto LeftWristScreenPos     = pt[14];  // old: W2S(LeftWristV3)     new joint 14  (0xe0)
-        auto RightFootScreenPos     = pt[10];  // old: W2S(RightFootV3)     new joint 10  (0xb0)
-        auto LeftFootScreenPos      = pt[9];   // old: W2S(LeftFootV3)      new joint 9   (0xa4)
-        // old: bottomScreenPos = W2S(RootV3) - the snapshot has no Root joint; Root ~= the
-        // feet, so take the lower foot (max y), which is where the old Root bone sat.
-        ImVec2 bottomScreenPos = RightFootScreenPos;
-        if (LeftFootScreenPos.y > bottomScreenPos.y) bottomScreenPos = LeftFootScreenPos;
-        auto bottomScreenPosLine = headScreenPos;   // old: W2S(HeadV3) again
+        // snapshot 18 world-space joints -> the 12 old bone slots:
+        // Head=0 Neck=1 Hip=6 RShoulder=12 LShoulder=13 RElbow=17 LElbow=16
+        // RWrist=15 LWrist=14 RFoot=10 LFoot=9
+        bonePositions.HeadV3          = Vector3(E.bone[0][0],  E.bone[0][1],  E.bone[0][2]);
+        bonePositions.NeckV3          = Vector3(E.bone[1][0],  E.bone[1][1],  E.bone[1][2]);
+        bonePositions.HipV3           = Vector3(E.bone[6][0],  E.bone[6][1],  E.bone[6][2]);
+        bonePositions.RightShoulderV3 = Vector3(E.bone[12][0], E.bone[12][1], E.bone[12][2]);
+        bonePositions.LeftShoulderV3  = Vector3(E.bone[13][0], E.bone[13][1], E.bone[13][2]);
+        bonePositions.RightElbowV3    = Vector3(E.bone[17][0], E.bone[17][1], E.bone[17][2]);
+        bonePositions.LeftElbowV3     = Vector3(E.bone[16][0], E.bone[16][1], E.bone[16][2]);
+        bonePositions.RightWristV3    = Vector3(E.bone[15][0], E.bone[15][1], E.bone[15][2]);
+        bonePositions.LeftWristV3     = Vector3(E.bone[14][0], E.bone[14][1], E.bone[14][2]);
+        bonePositions.RightFootV3     = Vector3(E.bone[10][0], E.bone[10][1], E.bone[10][2]);
+        bonePositions.LeftFootV3      = Vector3(E.bone[9][0],  E.bone[9][1],  E.bone[9][2]);
+        // SUBSTITUTION: the snapshot has no ground Root joint; the old RootV3 sat at the
+        // ground between the feet, so use the midpoint of LeftFootV3/RightFootV3.
+        bonePositions.RootV3 = Vector3(
+            (bonePositions.LeftFootV3.X + bonePositions.RightFootV3.X) * 0.5f,
+            (bonePositions.LeftFootV3.Y + bonePositions.RightFootV3.Y) * 0.5f,
+            (bonePositions.LeftFootV3.Z + bonePositions.RightFootV3.Z) * 0.5f);
 
-        // old: 'x'/'y' = emulator client top-left; clientX/clientY/emulatorWidth/Height = its rect
-        const float x = g_rect.x;
-        const float y = g_rect.y;
-        const float clientX = g_rect.x;
-        const float clientY = g_rect.y;
-        const float emulatorWidth  = g_rect.w;
-        const float emulatorHeight = g_rect.h;
-
-        ImVec2 PlayerPosHead(x + headScreenPos.x, y + headScreenPos.y);
-        ImVec2 PlayerPosBott(x + bottomScreenPos.x, y + bottomScreenPos.y);
-        float CornerHeight = std::abs(PlayerPosHead.y - PlayerPosBott.y);
-        float CornerWidth = CornerHeight * 0.65f;
-
+        // ---- old main.cpp lines 947-1017: per-entity computation before the block ----
+        float DistanceA = 0.0f, rectWidth = 150.0f, rectHeight = 30.0f;
+        DistanceA = Vector3::Distance(mainPos, bonePositions.HeadV3);
+        if (!std::isfinite(DistanceA) || !(DistanceA > 1.5f)) continue; // v172: 1.5 m floor
         const float espMax = (maxDistance < 100.f) ? maxDistance : 100.f;
         const bool nearEsp = (DistanceA <= espMax);
-        if (!nearEsp) continue;             // old: ESP box only up to the draw range
-        bool isKnocked = E.knocked;         // old: isKnocked
-        const bool IsTeam = false;          // old: !IsTeam gate - the snapshot carries no team flag (enemies only)
-        const bool isVisible = true;        // old: isVisible (only read by the ESPBoxFILLED block)
-        int EspHealthInt = E.hp;            // old: EspHealthInt / hpOk (0 = hp chain unreadable -> 1.0)
-        const bool hpOk = (EspHealthInt != 0);
 
-        if (ESPBoxV1 && !IsTeam) {
-            float XBox = PlayerPosHead.x - (CornerWidth / 2);
-            float YBox = PlayerPosHead.y - 10.0f;
-            ImU32 boxColorToUse_v1;
-            if (RgbMode) { /* ... RGB logic ... */ boxColorToUse_v1 = IM_COL32_WHITE; /*placeholder*/ }
-            else { boxColorToUse_v1 = isKnocked ? IM_COL32(255, 0, 0, 255) : ImGui::GetColorU32(boxColornormalv1); }
-            vList->AddRect(ImVec2(XBox, YBox), ImVec2(XBox + CornerWidth, YBox + CornerHeight + 20.0f), boxColorToUse_v1, 0.0f, ImDrawFlags_None, 1.5f);
-        }
-        if (ESPBoxV2 && !IsTeam) {
-            float XBox = PlayerPosHead.x - (CornerWidth / 2);
-            float YBox = PlayerPosHead.y - 10.0f;
-            float WBox = CornerWidth;
-            float HBox = CornerHeight + 20.0f;
-
-            float lineLengthH = WBox * 0.30f;
-            float lineLengthV = HBox * 0.35f;
-            float thickness = 2.0f;
-
-            float shadowPad = 2.0f;
-            float shadowThickness = 10.0f;
-            ImVec2 shadowOffset = ImVec2(1.5f, 1.5f);
-
-            ImU32 boxColorx = ImGui::ColorConvertFloat4ToU32(boxColornormalv2);
-
-            if (RgbMode) {
-                double time = getCurrentTime();
-                float frequency = rgbSpeed;
-                float red = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time));
-                float green = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time + 2.0 * M_PI / 3.0));
-                float blue = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time + 4.0 * M_PI / 3.0));
-                boxColorx = ImGui::ColorConvertFloat4ToU32(ImVec4(red, green, blue, 1.0f));
-                boxColor = ImVec4(red, green, blue, 1.0f);
-            }
-            else {
-                boxColorx = isKnocked ? ImGui::GetColorU32(IM_COL32(255, 0, 0, 255)) : ImGui::GetColorU32(boxColornormalv2);
-            }
-
-            auto AddShadowLineH = [&](float x, float y, float len) {
-                float shadowYMin = y - (shadowPad + thickness) / 2.0f;
-                float shadowYMax = y + (shadowPad + thickness) / 2.0f;
-                vList->AddShadowRect(
-                    ImVec2(x - shadowPad / 2.0f, shadowYMin),
-                    ImVec2(x + len + shadowPad / 2.0f, shadowYMax),
-                    boxColorx, shadowThickness, shadowOffset, 0, 5.0f);
-                vList->AddLine(ImVec2(x, y), ImVec2(x + len, y), boxColorx, thickness);
-                };
-
-            auto AddShadowLineV = [&](float x, float y, float len) {
-                float shadowXMin = x - (shadowPad + thickness) / 2.0f;
-                float shadowXMax = x + (shadowPad + thickness) / 2.0f;
-                vList->AddShadowRect(
-                    ImVec2(shadowXMin, y - shadowPad / 2.0f),
-                    ImVec2(shadowXMax, y + len + shadowPad / 2.0f),
-                    boxColorx, shadowThickness, shadowOffset, 0, 5.0f);
-                vList->AddLine(ImVec2(x, y), ImVec2(x, y + len), boxColorx, thickness);
-                };
-
-            AddShadowLineH(XBox, YBox, lineLengthH);
-            AddShadowLineV(XBox, YBox, lineLengthV);
-
-            AddShadowLineH(XBox + WBox - lineLengthH, YBox, lineLengthH);
-            AddShadowLineV(XBox + WBox, YBox, lineLengthV);
-
-            AddShadowLineV(XBox, YBox + HBox - lineLengthV, lineLengthV);
-            AddShadowLineH(XBox, YBox + HBox, lineLengthH);
-
-            AddShadowLineV(XBox + WBox, YBox + HBox - lineLengthV, lineLengthV);
-            AddShadowLineH(XBox + WBox - lineLengthH, YBox + HBox, lineLengthH);
-        }
-        if (ESPLine && !IsTeam) {
-            ImVec2 startPoint;
-            switch (lineType) {
-            case 0: startPoint = ImVec2(clientX + (emulatorWidth / 2), clientY + 33); break;
-            case 1: startPoint = ImVec2(clientX + (emulatorWidth / 2), clientY + (emulatorHeight / 2)); break;
-            case 2: startPoint = ImVec2(clientX + (emulatorWidth / 2), clientY + (emulatorHeight - 20)); break;
-            default: startPoint = ImVec2(clientX + (emulatorWidth / 2), clientY + 33); break;
-            }
-
-            ImVec2 endPoint = ImVec2(x + bottomScreenPosLine.x, y + bottomScreenPosLine.y);
-
-            ImU32 lineColor;
-            if (RgbMode) {
-                double time = getCurrentTime();
-                float frequency = rgbSpeed;
-                float red = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time));
-                float green = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time + 2.0 * M_PI / 3.0));
-                float blue = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time + 4.0 * M_PI / 3.0));
-                lineColor = ImGui::ColorConvertFloat4ToU32(ImVec4(red, green, blue, 1.0f));
-            }
-            else {
-                lineColor = isKnocked ? ImGui::GetColorU32(IM_COL32(255, 0, 0, 255)) : ImGui::GetColorU32(lineColorEnemy);
-            }
-
-
-            if (lineType1 == 0) {
-                ImVec2 enemyPos = ImVec2(x + headScreenPos.x, y + headScreenPos.y);
-                for (float thickness = EsplineWidth + 2.0f; thickness > EsplineWidth; thickness -= 1.5f) {
-                    vList->AddLine(startPoint, enemyPos,
-                        ImColor(ImGui::ColorConvertU32ToFloat4(lineColor).x,
-                            ImGui::ColorConvertU32ToFloat4(lineColor).y,
-                            ImGui::ColorConvertU32ToFloat4(lineColor).z, 0.0f),
-                        thickness);
-                }
-                vList->AddLine(startPoint, enemyPos, lineColor, EsplineWidth);
-            }
-
-            else if (lineType1 == 1) {
-
-                ImVec2 control1 = ImVec2(startPoint.x, (startPoint.y + endPoint.y) / 2 - 50);
-                ImVec2 control2 = ImVec2(endPoint.x, (startPoint.y + endPoint.y) / 2 + 50);
-                const int segments = 50;
-                double time = getCurrentTime();
-                float frequency = rgbSpeed;
-
-                for (int i = 0; i < segments; i++) {
-                    float t1 = float(i) / segments;
-                    float t2 = float(i + 1) / segments;
-                    ImVec2 p1 = ImBezierCubicCalc(startPoint, control1, control2, endPoint, t1);
-                    ImVec2 p2 = ImBezierCubicCalc(startPoint, control1, control2, endPoint, t2);
-
-                    float red = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * (time + t1)));
-                    float green = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * (time + t1) + 2.0 * M_PI / 3.0));
-                    float blue = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * (time + t1) + 4.0 * M_PI / 3.0));
-
-                    ImU32 color = ImGui::ColorConvertFloat4ToU32(ImVec4(red, green, blue, 1.0f));
-                    vList->AddLine(p1, p2, color, EsplineWidth);
-                }
-            }
-
-            else if (lineType1 == 2) {
-                ImVec2 enemyPos = ImVec2(x + headScreenPos.x, y + headScreenPos.y);
-
-                const int segments = 15;
-                float amplitude = 15.0f;
-
-                for (int j = 0; j < segments; j++) {
-                    float t1 = float(j) / segments;
-                    float t2 = float(j + 1) / segments;
-
-                    ImVec2 p1(startPoint.x + t1 * (enemyPos.x - startPoint.x),
-                        startPoint.y + t1 * (enemyPos.y - startPoint.y) + ((j % 2 == 0) ? amplitude : -amplitude));
-                    ImVec2 p2(startPoint.x + t2 * (enemyPos.x - startPoint.x),
-                        startPoint.y + t2 * (enemyPos.y - startPoint.y) + ((j % 2 == 0) ? -amplitude : amplitude));
-
-                    ImU32 lineColor = RgbMode ?
-                        ImGui::ColorConvertFloat4ToU32(ImVec4(
-                            0.5f * (1.0f + std::sin(2.0 * 3.14159265 * 0.5f * getCurrentTime())),
-                            0.5f * (1.0f + std::sin(2.0 * 3.14159265 * 0.5f * getCurrentTime() + 2.0 * 3.14159265 / 3.0)),
-                            0.5f * (1.0f + std::sin(2.0 * 3.14159265 * 0.5f * getCurrentTime() + 4.0 * 3.14159265 / 3.0)),
-                            1.0f)) :
-                        (isKnocked ? IM_COL32(255, 0, 0, 255) : ImGui::GetColorU32(lineColorEnemy));
-
-                    for (float thickness = EsplineWidth + 2.0f; thickness > EsplineWidth; thickness -= 1.5f) {
-                        vList->AddLine(p1, p2,
-                            ImColor(ImGui::ColorConvertU32ToFloat4(lineColor).x,
-                                ImGui::ColorConvertU32ToFloat4(lineColor).y,
-                                ImGui::ColorConvertU32ToFloat4(lineColor).z, 0.0f),
-                            thickness);
-                    }
-
-                    vList->AddLine(p1, p2, lineColor, EsplineWidth);
-                }
-            }
-        }
-
-        if (ESPBones && !IsTeam) {
-            ImU32 boneColor;
-
-            if (isKnocked) {
-                boneColor = IM_COL32(255, 0, 0, 255);
-            }
-            else if (RgbMode) {
-                auto getRGBColor = [&](float offset) -> ImU32 {
-                    double time = getCurrentTime();
-                    float frequency = rgbSpeed;
-                    float red = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * (time + offset)));
-                    float green = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * (time + offset) + 2.0 * M_PI / 3.0));
-                    float blue = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * (time + offset) + 4.0 * M_PI / 3.0));
-                    return IM_COL32(red * 255, green * 255, blue * 255, 255);
-                    };
-
-                if (headScreenPos.x > 0 && NeckScreenPos.x > 0 && HipScreenPos.x > 0 && DistanceA > 1.0f) {
-                    float baseCircleSize = 2.f;
-                    float distanceFactor = std::clamp(100.0f / DistanceA, 0.5f, 1.5f);
-                    float circleSize = baseCircleSize * distanceFactor;
-
-                    const float boneThickness = 2.5f;
-                    vList->AddCircle(ImVec2(x + headScreenPos.x, y + headScreenPos.y), circleSize, getRGBColor(0.1f), 0, boneThickness);
-                    vList->AddLine(ImVec2(x + headScreenPos.x, y + headScreenPos.y), ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), getRGBColor(0.2f), boneThickness);
-                    vList->AddLine(ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), ImVec2(x + HipScreenPos.x, y + HipScreenPos.y), getRGBColor(0.3f), boneThickness);
-                    vList->AddLine(ImVec2(x + HipScreenPos.x, y + HipScreenPos.y), ImVec2(x + RightFootScreenPos.x, y + RightFootScreenPos.y), getRGBColor(0.4f), boneThickness);
-                    vList->AddLine(ImVec2(x + HipScreenPos.x, y + HipScreenPos.y), ImVec2(x + LeftFootScreenPos.x, y + LeftFootScreenPos.y), getRGBColor(0.5f), boneThickness);
-                    vList->AddLine(ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), ImVec2(x + RightShoulderScreenPos.x, y + RightShoulderScreenPos.y), getRGBColor(0.6f), boneThickness);
-                    vList->AddLine(ImVec2(x + RightShoulderScreenPos.x, y + RightShoulderScreenPos.y), ImVec2(x + RightElbowScreenPos.x, y + RightElbowScreenPos.y), getRGBColor(0.7f), boneThickness);
-                    vList->AddLine(ImVec2(x + RightElbowScreenPos.x, y + RightElbowScreenPos.y), ImVec2(x + RightWristScreenPos.x, y + RightWristScreenPos.y), getRGBColor(0.8f), boneThickness);
-                    vList->AddLine(ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), ImVec2(x + LeftShoulderScreenPos.x, y + LeftShoulderScreenPos.y), getRGBColor(0.9f), boneThickness);
-                    vList->AddLine(ImVec2(x + LeftShoulderScreenPos.x, y + LeftShoulderScreenPos.y), ImVec2(x + LeftElbowScreenPos.x, y + LeftElbowScreenPos.y), getRGBColor(1.0f), boneThickness);
-                    vList->AddLine(ImVec2(x + LeftElbowScreenPos.x, y + LeftElbowScreenPos.y), ImVec2(x + LeftWristScreenPos.x, y + LeftWristScreenPos.y), getRGBColor(1.1f), boneThickness);
-                }
-            }
-            else {
-                boneColor = ImGui::GetColorU32(bonesColor);
-                if (headScreenPos.x > 0 && NeckScreenPos.x > 0 && HipScreenPos.x > 0 && DistanceA > 1.0f) {
-                    float baseCircleSize = 2.f;
-                    float distanceFactor = std::clamp(100.0f / DistanceA, 0.5f, 1.5f);
-                    float circleSize = baseCircleSize * distanceFactor;
-
-                    const float boneThickness = 2.5f;
-                    vList->AddCircle(ImVec2(x + headScreenPos.x, y + headScreenPos.y), circleSize, boneColor, 0, boneThickness);
-                    vList->AddLine(ImVec2(x + headScreenPos.x, y + headScreenPos.y), ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), ImVec2(x + HipScreenPos.x, y + HipScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + HipScreenPos.x, y + HipScreenPos.y), ImVec2(x + RightFootScreenPos.x, y + RightFootScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + HipScreenPos.x, y + HipScreenPos.y), ImVec2(x + LeftFootScreenPos.x, y + LeftFootScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), ImVec2(x + RightShoulderScreenPos.x, y + RightShoulderScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + RightShoulderScreenPos.x, y + RightShoulderScreenPos.y), ImVec2(x + RightElbowScreenPos.x, y + RightElbowScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + RightElbowScreenPos.x, y + RightElbowScreenPos.y), ImVec2(x + RightWristScreenPos.x, y + RightWristScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + NeckScreenPos.x, y + NeckScreenPos.y), ImVec2(x + LeftShoulderScreenPos.x, y + LeftShoulderScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + LeftShoulderScreenPos.x, y + LeftShoulderScreenPos.y), ImVec2(x + LeftElbowScreenPos.x, y + LeftElbowScreenPos.y), boneColor, boneThickness);
-                    vList->AddLine(ImVec2(x + LeftElbowScreenPos.x, y + LeftElbowScreenPos.y), ImVec2(x + LeftWristScreenPos.x, y + LeftWristScreenPos.y), boneColor, boneThickness);
-                }
-            }
-        }
-        if (ESPBoxFILLED && !IsTeam) {
-            // NOTE: ESPBoxFILLED is false: NyxUiState has no filled-box toggle (ESPBoxStyle 2
-            // is "Rounded" and keeps drawing ESPBoxV2). The block is kept verbatim.
-            ImVec4 boxColorFilled = ImVec4(1.f, 1.f, 1.f, 1.0f);   // old global boxColorFilled
-            float XBox = PlayerPosHead.x - (CornerWidth / 2);
-            float YBox = PlayerPosHead.y - 10.0f;
-            float WBox = CornerWidth;
-            float HBox = CornerHeight + 20.0f;
-            float rounding = 0.0f;
-
-            if (RgbMode) {
-                double time = getCurrentTime();
-                float frequency = rgbSpeed;
-                auto getRGBColor = [&](float offset, int alpha) -> ImU32 {
-                    float red = 0.5f * (1.0f + std::sin(2.0 * 3.14159265 * frequency * (time + offset)));
-                    float green = 0.5f * (1.0f + std::sin(2.0 * 3.14159265 * frequency * (time + offset) + 2.0 * 3.14159265 / 3.0));
-                    float blue = 0.5f * (1.0f + std::sin(2.0 * 3.14159265 * frequency * (time + offset) + 4.0 * 3.14159265 / 3.0));
-                    return IM_COL32(red * 255, green * 255, blue * 255, alpha);
-                    };
-
-                vList->AddRectFilled(ImVec2(XBox, YBox), ImVec2(XBox + WBox, YBox + HBox), getRGBColor(0.2f, 80), rounding, ImDrawFlags_RoundCornersNone);
-            }
-            else {
-                ImVec4 currentColor = isVisible ? boxColorFilled : boxColorFilled;
-                ImU32 boxFillColor = IM_COL32(currentColor.x * 255, currentColor.y * 255, currentColor.z * 255, 50);
-                vList->AddRectFilled(ImVec2(XBox, YBox), ImVec2(XBox + WBox, YBox + HBox), boxFillColor, rounding, ImDrawFlags_RoundCornersNone);
-            }
-        }
-        if (ESPInfo && !IsTeam) {
-            // The old block read the player's real name here; the snapshot has no name, so
-            // the old fallback string "[BOT]" is always used (old: "keep [BOT] when the read fails").
-            std::string strEspNameScan = "[BOT]";
-
-            ImVec2 nameTextSize(0.0f, 0.0f);
-            float nameFontHeight = 0.0f;
-
-            for (size_t i = 0; i < strEspNameScan.size(); ) {
-                unsigned int c = 0;
-                int char_len = ImTextCharFromUtf8(&c, strEspNameScan.c_str() + i, strEspNameScan.c_str() + strEspNameScan.size());
-                if (char_len == 0) break;
-
-                ImFont* font = fName;   // old: ImFont* font = FindFontForChar(c);
-
-                char utf8_char[5] = {};
-                memcpy(utf8_char, strEspNameScan.c_str() + i, char_len);
-                ImVec2 charSize = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, utf8_char);
-
-                nameTextSize.x += charSize.x;
-                nameFontHeight = ImMax(nameFontHeight, charSize.y);
-
-                i += char_len;
-            }
-            nameTextSize.y = nameFontHeight;
-
-            std::string distStr = std::to_string(static_cast<int>(DistanceA)) + "m";
-            ImVec2 distTextSize(0.0f, 0.0f);
-            float distFontHeight = 0.0f;
-
-            for (size_t i = 0; i < distStr.size(); ) {
-                unsigned int c = 0;
-                int char_len = ImTextCharFromUtf8(&c, distStr.c_str() + i, distStr.c_str() + distStr.size());
-                if (char_len == 0) break;
-
-                ImFont* font = fDist;   // old: ImFont* font = FindFontForChar(c);
-
-                char utf8_char[5] = {};
-                memcpy(utf8_char, distStr.c_str() + i, char_len);
-                ImVec2 charSize = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, utf8_char);
-
-                distTextSize.x += charSize.x;
-                distFontHeight = ImMax(distFontHeight, charSize.y);
-
-                i += char_len;
-            }
-            distTextSize.y = distFontHeight;
-
-            float circleDiameter = 10.0f * 2;
-            float paddingLeft = 10.0f;
-            float paddingRight = 25.0f;
-            float distanceRightMargin = 5.0f;
-            float barHeight = 3.0f;
-            float bgHeight = 18.0f;
-
-            float barWidth = circleDiameter + paddingLeft + nameTextSize.x + paddingRight + distTextSize.x + distanceRightMargin;
-
-            float barX = PlayerPosHead.x - (barWidth / 2.0f);
-            float barY = PlayerPosHead.y - bgHeight - 4.0f;
-
-            float healthPercentage = 1.0f; // ref: unreadable/out-of-range -> 1.0
-            if (hpOk && EspHealthInt >= 0 && EspHealthInt < 1000)
-                healthPercentage = (EspHealthInt < 231) ? (EspHealthInt / 200.0f) : (EspHealthInt / 500.0f);
-            float filledWidth = barWidth * healthPercentage;
-
-            ImVec4 colorSalud = ImLerp(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), ImVec4(healthcolor), healthPercentage);
-            ImU32 colorSaludU32 = ImGui::ColorConvertFloat4ToU32(colorSalud);
-
-            vList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barWidth, barY + bgHeight), IM_COL32(0, 0, 0, 192), 2.0f);
-
-            // old ESPInfo drew hp strip + dot, name and distance unconditionally
-            {
-                vList->AddShadowRect(ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight), colorSaludU32, 20.f, ImVec2(0, 0), 0, 5.f);
-                vList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight), colorSaludU32, 2.0f);
-
-                ImVec2 circleCenter = ImVec2(barX + 9, barY + bgHeight / 2.0f + 1.5f);
-                vList->AddCircleFilled(circleCenter, (bgHeight - barHeight) / 2.0f - 2.0f, colorSaludU32);
-                vList->AddShadowCircle(circleCenter, (bgHeight - barHeight) / 2.0f - 2.0f, colorSaludU32, 30.f, ImVec2(0, 0), 0, 20);
-            }
-
-            float textX = barX + circleDiameter + paddingLeft;
-            float textY = barY + (bgHeight - nameTextSize.y) / 2.0f + 3.0f;
-            ImVec2 cursor(textX, textY - 2.0f);
-
-            // old ESPInfo: name text unconditional
-            {
-                for (size_t i = 0; i < strEspNameScan.size(); ) {
-                    unsigned int c = 0;
-                    int char_len = ImTextCharFromUtf8(&c, strEspNameScan.c_str() + i, strEspNameScan.c_str() + strEspNameScan.size());
-                    if (char_len == 0) break;
-
-                    ImFont* font = fName;   // old: ImFont* font = FindFontForChar(c); ImGui::PushFont(font);
-
-                    char utf8_char[5] = {};
-                    memcpy(utf8_char, strEspNameScan.c_str() + i, char_len);
-
-                    ImVec2 charSize = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, utf8_char);
-                    vList->AddText(font, font->FontSize, cursor, ImGui::GetColorU32(nameColor), utf8_char);
-                    cursor.x += charSize.x;
-
-                    i += char_len;
-                }
-            }
-
-            ImVec2 distancePosition(barX + barWidth - distTextSize.x - distanceRightMargin, barY + 3.0f);
-
-            // old ESPInfo: distance text unconditional
-            {
-                if (RgbMode) {
-                    double time = getCurrentTime();
-                    float frequency = rgbSpeed;
-                    auto getRGBColor = [&](float offset, int alpha) -> ImU32 {
-                        float red = 0.5f * (1.0f + std::sin(2.0 * 3.14159265 * frequency * (time + offset)));
-                        float green = 0.5f * (1.0f + std::sin(2.0 * 3.14159265 * frequency * (time + offset) + 2.0 * 3.14159265 / 3.0));
-                        float blue = 0.5f * (1.0f + std::sin(2.0 * 3.14159265 * frequency * (time + offset) + 4.0 * 3.14159265 / 3.0));
-                        return IM_COL32(static_cast<int>(red * 255), static_cast<int>(green * 255), static_cast<int>(blue * 255), alpha);
-                        };
-
-                    vList->AddText(fDist, fDist->FontSize, distancePosition, getRGBColor(0.3f, 255), distStr.c_str());
-                }
-                else {
-                    vList->AddText(fDist, fDist->FontSize, distancePosition, ImGui::GetColorU32(distanciaColor), distStr.c_str());
-                }
-            }
-
-            // v171r: the "HP 100" number under the bar was removed on request;
-            // only the KNOCKED tag stays.
-            if (isKnocked) {
-                const char* st = "KNOCKED";
-                ImVec2 stSz = fDist->CalcTextSizeA(fDist->FontSize, FLT_MAX, 0.0f, st);
-                vList->AddText(fDist, fDist->FontSize, ImVec2(PlayerPosHead.x - stSz.x * 0.5f, barY - stSz.y - 1.0f), IM_COL32(255, 70, 70, 255), st);
-            }
-        }
+        auto headScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.HeadV3, width, height);
+        auto NeckScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.NeckV3, width, height);
+        auto HipScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.HipV3, width, height);
+        auto RightShoulderScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.RightShoulderV3, width, height);
+        auto RightElbowScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.RightElbowV3, width, height);
+        auto RightWristScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.RightWristV3, width, height);
+        auto LeftShoulderScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.LeftShoulderV3, width, height);
+        auto LeftElbowScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.LeftElbowV3, width, height);
+        auto LeftWristScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.LeftWristV3, width, height);
+        auto RightFootScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.RightFootV3, width, height);
+        auto LeftFootScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.LeftFootV3, width, height);
+        auto bottomScreenPos = WorldToScreenImVec2(viewMatrix, bonePositions.RootV3, width, height);
+        auto bottomScreenPosLine = WorldToScreenImVec2(viewMatrix, bonePositions.HeadV3, width, height);
+
+        ImVec2 rectTopLeft = ImVec2(x + headScreenPos.x - rectWidth / 2, y + headScreenPos.y - rectHeight - 10);
+        ImVec2 rectBottomRight = ImVec2(x + headScreenPos.x + rectWidth / 2, y + headScreenPos.y - 10);
+
+        Vector2 PlayerPosHead(x + headScreenPos.x, y + headScreenPos.y);
+        Vector2 PlayerPosBott(x + bottomScreenPos.x, y + bottomScreenPos.y);
+        float CornerHeight = std::abs(PlayerPosHead.Y - PlayerPosBott.Y);
+        float CornerWidth = CornerHeight * 0.65f;
+
+        if (!nearEsp) continue; // ESP box only up to the draw range
+        if (ShowInvis == false && !isVisible) continue;
+
+        // this 'isOnScreen' is local to the for-loop, checks if head is within emulator client area
+        bool esp_is_on_screen = (headScreenPos.x > 0 && headScreenPos.y > 0 &&
+            (x + headScreenPos.x) >= clientX && (x + headScreenPos.x) <= clientX + emulatorWidth &&
+            (y + headScreenPos.y) >= clientY && (y + headScreenPos.y) <= clientY + emulatorHeight);
+        if (!esp_is_on_screen) continue;
+
+        // old used ImGui::GetBackgroundDrawList(); our overlay stays on the foreground list.
+        auto vList = ImGui::GetForegroundDrawList();
+        vList->PushClipRect(ImVec2((float)clientX, (float)clientY), ImVec2((float)clientX + emulatorWidth, (float)clientY + emulatorHeight), true);
+
+        ImVec2 esp_screen_center(g_windowWidth / 2.0f, g_windowHeight / 2.0f);
+
+        // ====================================================================
+        // OLD PANEL ESP DRAWING BLOCK — BYTE-IDENTICAL INCLUDE, DO NOT EDIT.
+        // oldesp/esp_old_block.inc sha1 a845f5b4334f806c3b97974b7926464bebb67fa9
+        // ====================================================================
+        #include "oldesp/esp_old_block.inc"
     }
-
-    dl->PopClipRect();
 }
