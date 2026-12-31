@@ -360,25 +360,15 @@ bool RefreshIl2CppZ()
     }
     CambiarDirectoryZ(s_AdbDir);   // AdbShellCmdZ hardcodes ".\HD-Adb ..." -> CWD must be this dir
 
-    // Old InjectADB / ResetGuestZ boot, once per process: kill-server -> devices (a fresh
-    // adb server scans 5555 -> emulator-5554; measured ~5 s, hence the 15 s cap).
-    static bool s_booted = false;
-    if (!s_booted) {
-        for (const auto& a : pxadb::BootstrapArgs()) {
-            std::string r = AdbRunCaptureZ(a, 15000);
-            FFLog("oldesp: adb bootstrap '%s' [%s]", a.c_str(), OneLineZ(r).c_str());
-        }
-        s_booted = true;
-    }
-
-    // --- old main.h:909 body ---
-    std::string note;
-    AdbEnsureDeviceZ(&note);
+    // NOTE: the old InjectADB boot (HD-Adb kill-server + devices + AdbEnsureDeviceZ) is
+    // deliberately NOT run here: killing the shared adb server stalls BlueStacks so hard
+    // the whole emulator freezes. Just query the maps through the already-running adb
+    // server (HD-Adb auto-starts one if none is up, like plain adb).
     const char* kMapsCmd = "cat /proc/$(pidof com.dts.freefireth)/maps | grep libil2cpp.so";
     std::string s = ShellGetAddressZ(kMapsCmd, "exit");
     if (s.empty()) s = ShellGetAddressNoSuZ(kMapsCmd);
     if (s.empty()) {
-        FFLog("oldesp: adb maps empty (%s)", OneLineZ(note).c_str());
+        FFLog("oldesp: adb maps empty (no libil2cpp.so line)");
         InterlockedExchange(&busy, 0);
         return false;
     }
@@ -474,13 +464,17 @@ void NyxOldEsp_Run(const NyxUiState& s)
     // thread never stalls behind adb (old panel also did the reattach off-thread).
     if (Il2Cpp == 0) {
         static std::atomic<bool> booting{false};
+        static DWORD lastKick = 0;
         DWORD now = GetTickCount();
-        if (!booting.exchange(true)) {
-            std::thread([]() {
-                if (RefreshIl2CppZ()) FFLog("reattach: ok Il2Cpp=%p", (void*)Il2Cpp);
-                else FFLog("oldesp: Il2Cpp bootstrap failed (adb maps libil2cpp.so empty)");
-                booting.store(false);
-            }).detach();
+        if (!booting.load() && now - lastKick >= 5000) {
+            lastKick = now;
+            if (!booting.exchange(true)) {
+                std::thread([]() {
+                    if (RefreshIl2CppZ()) FFLog("reattach: ok Il2Cpp=%p", (void*)Il2Cpp);
+                    else FFLog("oldesp: Il2Cpp bootstrap failed (adb maps libil2cpp.so empty)");
+                    booting.store(false);
+                }).detach();
+            }
         }
         static DWORD lastLog = 0;
         if (now - lastLog >= 1000) { lastLog = now; NyxLog("oldesp: Il2Cpp unknown (adb bootstrap running=%d)", (int)booting.load()); }

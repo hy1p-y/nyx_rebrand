@@ -149,68 +149,17 @@ bool NyxOldEsp_Init()
     auto readFunc = (PGMPhysReadFunc)GetProcAddress(vmm, "PGMPhysRead");
     if (readFunc == nullptr) { FFLog("oldesp: BstkVMM!PGMPhysRead missing"); return false; }
 
-    // v171ad: reference bridge parity (AotBst.dll, decomp FUN_1800010c0): MinHook is
-    // installed on BOTH BstkVMM!PGMPhysRead and BstkVMM!PGMPhysSimpleWriteGCPhys, and the
-    // first call of either captures pVM (minhook detour: if (pVM_global==0) pVM_global=rcx;
-    // jmp trampoline). Reference polls <=3000 ms, then disables both hooks. We additionally
-    // remove + uninitialize MinHook so the VMM image and trampoline memory are restored, then
-    // point ogPhysRead/ogWrite back at the plain functions (never at freed trampolines).
-    // FindPvmZ (UVM magic scan) stays only as the timeout fallback.
+    // v171z: reference delivery (AotBst.dll) -- NO inline hook / code patch inside BstkVMM.
+    // The old InjectADB MinHook capture (patch PGMPhysRead on the VM hot path, wait <=3 s)
+    // stalls the emulator (HD-Player freeze) -> use the direct GetProcAddress bridge +
+    // UVM magic scan (FindPvmZ) only. Nothing in BstkVMM is modified.
     if (vmPtr == nullptr) {
-        auto writeFunc = (PGMPhysSimpleWriteGCPhysFunc)GetProcAddress(vmm, "PGMPhysSimpleWriteGCPhys");
-        bool readHooked = false, writeHooked = false;
         ogPhysRead = readFunc;
-        if (writeFunc) ogWrite = writeFunc;
-        MH_STATUS mhInit = MH_Initialize();
-        bool mhReady = (mhInit == MH_OK || mhInit == MH_ERROR_ALREADY_INITIALIZED);
-        if (mhReady) {
-            if (MH_CreateHook((LPVOID)readFunc, HookedPGMPhysRead, (LPVOID*)&ogPhysRead) != MH_OK) {
-                FFLog("oldesp: MH_CreateHook(read) failed");
-                ogPhysRead = readFunc;
-            }
-            else if (MH_EnableHook((LPVOID)readFunc) != MH_OK) {
-                FFLog("oldesp: MH_EnableHook(read) failed");
-                MH_RemoveHook((LPVOID)readFunc);
-                ogPhysRead = readFunc;
-            }
-            else {
-                readHooked = true;
-            }
-            if (writeFunc) {
-                if (MH_CreateHook((LPVOID)writeFunc, (LPVOID)HookedPGMPhysWriteZ, (LPVOID*)&gOrigPhysWriteZ) != MH_OK) {
-                    FFLog("oldesp: MH_CreateHook(write) failed");
-                    gOrigPhysWriteZ = writeFunc;
-                }
-                else if (MH_EnableHook((LPVOID)writeFunc) != MH_OK) {
-                    FFLog("oldesp: MH_EnableHook(write) failed");
-                    MH_RemoveHook((LPVOID)writeFunc);
-                    gOrigPhysWriteZ = writeFunc;
-                }
-                else {
-                    writeHooked = true;
-                }
-            }
-        }
-        else {
-            FFLog("oldesp: MH_Initialize failed");
-        }
-        if (readHooked || writeHooked) {
-            DWORD t0 = GetTickCount();
-            while (vmPtr == nullptr && GetTickCount() - t0 < 3000) Sleep(1);
-            if (readHooked) { MH_DisableHook((LPVOID)readFunc); MH_RemoveHook((LPVOID)readFunc); }
-            if (writeHooked) { MH_DisableHook((LPVOID)writeFunc); MH_RemoveHook((LPVOID)writeFunc); }
-            if (vmPtr) FFLog("oldesp: vmPtr=%p captured by transient read+write hook (<=3000 ms), hooks removed", vmPtr);
-        }
-        if (mhReady) MH_Uninitialize();
-        ogPhysRead = readFunc;
-        if (writeFunc) ogWrite = writeFunc;
-        gOrigPhysWriteZ = writeFunc;
-        if (vmPtr == nullptr) {
-            DWORD t0 = GetTickCount();
-            vmPtr = FindPvmZ(vmm);
-            FFLog("oldesp: vmPtr=%p (UVM scan fallback, no hook) in %ums", vmPtr, GetTickCount() - t0);
-            if (vmPtr == nullptr) { FFLog("oldesp: vmPtr lookup failed"); return false; }
-        }
+        ogWrite = (PGMPhysSimpleWriteGCPhysFunc)GetProcAddress(vmm, "PGMPhysSimpleWriteGCPhys");
+        DWORD t0 = GetTickCount();
+        vmPtr = FindPvmZ(vmm);
+        FFLog("oldesp: vmPtr=%p (UVM scan, no hook) in %ums", vmPtr, GetTickCount() - t0);
+        if (vmPtr == nullptr) { FFLog("oldesp: vmPtr lookup failed"); return false; }
     }
     if (ogPhysRead == nullptr) ogPhysRead = readFunc;
 
