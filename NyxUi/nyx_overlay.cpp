@@ -17,6 +17,7 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include "nyx_ui_imgui.h"
+#include "nyx_esp.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 extern "C" bool NyxHook_Install();
@@ -149,22 +150,17 @@ static const BoolBind kBoolBinds[] = {
     { &NyxUiState::FOVEnabled,        0xf0 },
     { &NyxUiState::spinbot,           0x93 },
     // Esp tab
+    // NOTE: the ESP visual toggles (ESPLine/ESPBox/ESPInformation/ESPName/ESPHealth/
+    // ESPHealthText/ESPSkeleton/espdistance/EspWeapon/ESPRGB) are NO LONGER written to the
+    // client: NyxUi draws the ESP itself in the old panel's style (nyx_esp.cpp) and the
+    // client's own ESP flags are zeroed by NyxEsp_DisableParaxit() so the two never overlap.
     { &NyxUiState::ESPEditor,         0xcf }, // Esp Editor
     { &NyxUiState::HackerTag,         0xcd }, // Detect Hacker
-    { &NyxUiState::ESPRGB,            0xcb },
     { &NyxUiState::EspTimer,          0xce }, // Count Valid Match (180s)
     { &NyxUiState::AimTrackLine,      0xcc },
-    { &NyxUiState::EspShowDragonLogo, 0x59 }, // Show Nyx Logo
+    // EspShowDragonLogo (0x59) is NOT written to the client: that flag draws the legacy
+    // PARAXiT dragon logo. It is forced off in NyxEsp_DisableParaxit().
     { &NyxUiState::StreamMode,        0x6c }, // Stream Proof
-    { &NyxUiState::ESPLine,           0x58 },
-    { &NyxUiState::ESPBox,            0x6e },
-    { &NyxUiState::ESPInformation,    0xc4 },
-    { &NyxUiState::ESPName,           0xc6 },
-    { &NyxUiState::ESPHealth,         0xc7 },
-    { &NyxUiState::ESPHealthText,     0xc8 },
-    { &NyxUiState::ESPSkeleton,       0xc9 },
-    { &NyxUiState::espdistance,       0xc5 },
-    { &NyxUiState::EspWeapon,         0x18 },
     // Extras - movement
     { &NyxUiState::flyhack,           0x38 },
     { &NyxUiState::FLYHACKINTTTT,     0x86 },
@@ -214,22 +210,16 @@ static const IntBind kIntBinds[] = {
 static void* GetSettings()
 {
     if (g_settings) return g_settings;
-    HMODULE client = GetModuleHandleA("NyxCli.dll");
-    if (!client) client = GetModuleHandleA("Client.dll");
-    if (!client) return nullptr;
-    GetSettingsFn fn = (GetSettingsFn)((uint8_t*)client + 0x1DC6);
-    __try
-    {
-        g_settings = fn();
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        g_settings = nullptr;
-    }
-    if (g_settings && !g_settingsLogged)
+    // The client's settings getter (client+0x1DC6) is a managed function: it may only be
+    // called from the client's own UI thread. NyxEsp_ClientPump fetches it there and we
+    // just read the published pointer (plain memory, no client call from this thread).
+    void* s = NyxEsp_Settings();
+    if (!s) return nullptr;
+    g_settings = s;
+    if (!g_settingsLogged)
     {
         g_settingsLogged = true;
-        NyxLog("settings ptr = %p (Client.dll=%p)", g_settings, client);
+        NyxLog("settings ptr = %p (Client.dll=%p)", g_settings, GetModuleHandleA("Client.dll"));
     }
     return g_settings;
 }
@@ -288,8 +278,44 @@ static bool FileExistsA(const char* p)
 
 static bool ResolveAssetPath(const char* fileName, char outPath[MAX_PATH])
 {
+    char cand[MAX_PATH];
+    // 1) %TEMP%\nyx_ui_assets\ — the panel loader copies the ui assets here on every start
+    //    (NyxUi.dll itself is injected from %TEMP%, so this always matches the running exe).
+    {
+        char tmp[MAX_PATH]{};
+        DWORD n = GetTempPathA(MAX_PATH, tmp);
+        if (n > 0 && n < MAX_PATH - 32)
+        {
+            std::snprintf(cand, MAX_PATH, "%snyx_ui_assets\\%s", tmp, fileName);
+            if (FileExistsA(cand)) { std::snprintf(outPath, MAX_PATH, "%s", cand); return true; }
+        }
+    }
+    // 2) relative to this DLL and its parent folders (e.g. <repo>\ui\assets\<file>)
+    {
+        char mod[MAX_PATH]{};
+        HMODULE hm = nullptr;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCSTR)&ResolveAssetPath, &hm) && hm && GetModuleFileNameA(hm, mod, MAX_PATH))
+        {
+            char* slash = strrchr(mod, '\\');
+            if (slash) *slash = 0;
+            for (int up = 0; up < 6 && mod[0]; ++up)
+            {
+                std::snprintf(cand, MAX_PATH, "%s\\ui\\assets\\%s", mod, fileName);
+                if (FileExistsA(cand)) { std::snprintf(outPath, MAX_PATH, "%s", cand); return true; }
+                std::snprintf(cand, MAX_PATH, "%s\\%s", mod, fileName);
+                if (FileExistsA(cand)) { std::snprintf(outPath, MAX_PATH, "%s", cand); return true; }
+                char* s = strrchr(mod, '\\');
+                if (!s) break;
+                if (s == mod) { mod[1] = 0; break; }
+                *s = 0;
+            }
+        }
+    }
+    // 3) legacy hard-coded locations
     const char* roots[] = {
         "C:\\Users\\EXO\\Desktop\\nyx panel\\ui\\assets\\",
+        "C:\\Users\\EXO\\Desktop\\Nyx panel\\nyx_rebrand\\ui\\assets\\",
         "C:\\Users\\EXO\\Desktop\\nyx panel\\bin\\x64\\Release\\net472\\ui\\assets\\",
         "C:\\Users\\EXO\\Desktop\\nyx ui\\nyx_ui_imGUI\\assets\\textures\\",
         "C:\\Users\\EXO\\Desktop\\nyx ui\\nyx_ui_imGUI\\assets\\fonts\\",
@@ -395,6 +421,20 @@ static void SetupFonts()
     g_state.fontDisplay = fDisplay ? fDisplay : g_state.fontBold;
     g_state.fontMono    = fMono ? fMono : g_state.fontSmall;
 
+    // Old-panel ESP fonts (exact same TTFs/sizes the old Nyx panel used):
+    //   name      -> Noto Regular 16 px  (FindFontForChar default)
+    //   distance  -> Poppins Regular 18 px (font::second_font)
+    ImFontConfig ecfg{};
+    ecfg.OversampleH = 2;
+    ecfg.OversampleV = 1;
+    ecfg.PixelSnapH  = true;
+    char notoPath[MAX_PATH]{}, popPath[MAX_PATH]{};
+    if (ResolveAssetPath("esp-noto-regular.ttf", notoPath))
+        g_state.espFontName = io.Fonts->AddFontFromFileTTF(notoPath, 16.0f, &ecfg, io.Fonts->GetGlyphRangesCyrillic());
+    if (ResolveAssetPath("esp-poppins-regular.ttf", popPath))
+        g_state.espFontDist = io.Fonts->AddFontFromFileTTF(popPath, 18.0f, &ecfg, io.Fonts->GetGlyphRangesCyrillic());
+    NyxLog("esp fonts: name=%p dist=%p", (void*)g_state.espFontName, (void*)g_state.espFontDist);
+
     NyxLog("fonts loaded: scale=%.2f cinzel=%d (%s)", fScale, (int)hasCinzel, uiRegular);
 }
 
@@ -466,6 +506,7 @@ static HWND FindBlueStacksWindow()
 // (UiState+0x100) to 1 "Connecting...", starts its ADB coroutine and flips to
 // 2 "Connected — hooks are active." or 3 "Connection failed.".
 static volatile LONG g_adbTriggered = 0;
+static volatile LONG g_adbToastPending = 0;
 
 // Diagnostic: after ADB connect, watch the client's game-data state.
 //   FUN_180001de3() -> GameData object, byte +0x70 = "valid pointer chain / in game"
@@ -691,29 +732,18 @@ static DWORD WINAPI AdbConnectThread(LPVOID)
     Sleep(4000); // let the client finish its startup before starting ADB
     if (InterlockedCompareExchange(&g_adbTriggered, 1, 0) != 0) return 0;
 
-    typedef void* (*GetUiStateFn)(void);
-    typedef void  (*ConnectFn)(void);
-    GetUiStateFn getUi = (GetUiStateFn)((uint8_t*)client + 0x1E74); // UiState singleton getter
-    ConnectFn fn = (ConnectFn)((uint8_t*)client + 0x489130);        // Connect button handler
-
-    void* ui = nullptr;
-    __try { ui = getUi(); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { ui = nullptr; }
-    NyxLog("adb: ui state ptr = %p", ui);
-
-    NyxLog("adb: invoking client Connect handler at %p", fn);
-    __try { fn(); }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        NyxLog("adb: Connect handler exception 0x%08X", GetExceptionCode());
-        return 0;
-    }
+    // CRASH FIX: never call the client's managed functions (UiState getter 0x1E74, Connect
+    // handler 0x489130) from this thread — that left the client runtime with an untracked
+    // thread and its GC died at NyxCli+0x3c0bd ~38 s later. The client-thread pump
+    // (NyxEsp_ClientPump, igBegin hook) runs them on the client's own UI thread instead.
+    NyxEsp_RequestConnect();
 
     int last = -1;
-    for (int i = 0; i < 120; ++i) // poll up to 60 s
+    for (int i = 0; i < 240; ++i) // poll up to 120 s
     {
         Sleep(500);
         int s = -1;
+        void* ui = NyxEsp_UiState();
         __try { if (ui) s = *(int*)((uint8_t*)ui + 0x100); }
         __except (EXCEPTION_EXECUTE_HANDLER) { s = -1; }
         if (s != last)
@@ -723,11 +753,7 @@ static DWORD WINAPI AdbConnectThread(LPVOID)
             if (s == 2)
             {
                 NyxLog("adb: connected");
-                DWORD tid = 0;
-                HANDLE h = CreateThread(nullptr, 0, EngineDiagThread, nullptr, 0, &tid);
-                if (h) CloseHandle(h);
-                MessageBoxA(nullptr, "ADB connected", "Nyx Panel",
-                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+                InterlockedExchange(&g_adbToastPending, 1);
                 break;
             }
             if (s == 3)
@@ -797,9 +823,16 @@ static DWORD WINAPI MainThread(LPVOID)
         int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
         if (sw != g_w || sh != g_h) { NyxLog("screen size changed %d x %d", sw, sh); } // ignore for now
 
-        // When menu is closed, clear once and idle cheaply instead of presenting 3440x1440 every frame.
+        // Trigger styled top-left Nyx toast notification when ADB connects
+        if (InterlockedExchange(&g_adbToastPending, 0) != 0)
+        {
+            NyxUi_Notify(g_state, "Nyx Panel", "ADB connected  |  Press INSERT to open", NyxToastTone::Success);
+        }
+
+        // When menu AND toasts are closed, clear once and idle cheaply instead of presenting 3440x1440 every frame.
+        const bool hasToasts = NyxUi_HasActiveToasts(g_state);
         static bool g_wasShown = true;
-        if (!g_show)
+        if (!g_show && !hasToasts && !NyxEsp_Active(g_state))
         {
             if (g_clickable)
             {
@@ -834,7 +867,7 @@ static DWORD WINAPI MainThread(LPVOID)
         const float sc = g_state.uiScale;
         const float panelW = 800.0f * sc;
         const float panelH = 600.0f * sc;
-        const bool overPanel =
+        const bool overPanel = g_show &&
             mx >= g_state.windowPos.x - 10.0f && mx <= g_state.windowPos.x + panelW + 10.0f &&
             my >= g_state.windowPos.y - 10.0f && my <= g_state.windowPos.y + panelH + 10.0f;
         const bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
@@ -843,10 +876,10 @@ static DWORD WINAPI MainThread(LPVOID)
         // disable click-through as soon as the cursor enters the panel rect
         // (or while dragging / interacting with any popup).
         static bool g_keepClick = false;
-        if (overPanel && lmbDown) g_keepClick = true;
-        if (!lmbDown) g_keepClick = false;
+        if (g_show && overPanel && lmbDown) g_keepClick = true;
+        if (!lmbDown || !g_show) g_keepClick = false;
 
-        bool wantClick = (overPanel || g_keepClick || g_state.showEspEditor || io.WantCaptureMouse);
+        bool wantClick = g_show && (overPanel || g_keepClick || g_state.showEspEditor || io.WantCaptureMouse);
         if (wantClick != g_clickable)
         {
             g_clickable = wantClick;
@@ -868,11 +901,23 @@ static DWORD WINAPI MainThread(LPVOID)
         ImGui::NewFrame();
 
         void* st = GetSettings();
-        if (st) SyncFromSettings(st);
-        g_state.open = true;
-        NyxUi_Render(g_state);
-        if (st) SyncToSettings(st);
-        if (g_state.requestClose) { g_state.requestClose = false; g_show = false; NyxLog("requestClose -> hidden"); }
+        // paraxit ESP flags are neutralised by the client-thread pump (NyxEsp_ClientPump).
+        if (g_show)
+        {
+            if (st) SyncFromSettings(st);
+            g_state.open = true;
+            NyxUi_Render(g_state);
+            if (st) SyncToSettings(st);
+            if (g_state.requestClose) { g_state.requestClose = false; g_show = false; NyxLog("requestClose -> hidden"); }
+        }
+        else
+        {
+            g_state.open = false;
+            NyxUi_DrawToasts(g_state);
+        }
+
+        // Old-panel-style in-game ESP (always on while any ESP toggle is on)
+        NyxEsp_Render(g_state);
 
         ImGui::Render();
 

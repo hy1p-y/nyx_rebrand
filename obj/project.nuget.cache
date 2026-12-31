@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "+FqofSYOrn0=",
+  "dgSpecHash": "YipoBsErplg=",
   "success": true,
-  "projectFilePath": "C:\\Users\\EXO\\Desktop\\nyx panel\\Nyx Panel.csproj",
+  "projectFilePath": "C:\\Users\\EXO\\Desktop\\Nyx panel\\nyx_rebrand\\Nyx Panel.csproj",
   "expectedPackageFiles": [
     "C:\\Users\\EXO\\.nuget\\packages\\microsoft.web.webview2\\1.0.2903.40\\microsoft.web.webview2.1.0.2903.40.nupkg.sha512"
   ],

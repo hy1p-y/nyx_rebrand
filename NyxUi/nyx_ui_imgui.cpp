@@ -1644,17 +1644,25 @@ void NyxUi_DrawWatermark(const NyxUiState& s) {
     dl->AddText(fSmall, 12.2f * sc, ImVec2(sepX + 8.0f * sc, mn.y + (h - ms.y) * 0.5f), nyx::colors::TextSecondary, meta);
 }
 
+bool NyxUi_HasActiveToasts(const NyxUiState& s) {
+    for (int i = 0; i < 4; ++i) {
+        if (s.toasts[i].active) return true;
+    }
+    return false;
+}
+
 void NyxUi_DrawToasts(NyxUiState& s) {
     const float sc = s.uiScale;
     const float dt = ImGui::GetIO().DeltaTime;
-    const ImVec2 disp = ImGui::GetIO().DisplaySize;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImFont* fBold = s.fontBold ? s.fontBold : ImGui::GetFont();
     ImFont* fSmall = s.fontSmall ? s.fontSmall : ImGui::GetFont();
 
-    const float tw = 310.0f * sc;
-    const float th = 58.0f * sc;
-    float y = disp.y - 24.0f * sc;
+    const float tw = 324.0f * sc;
+    const float th = 62.0f * sc;
+    const float startX = 16.0f * sc;
+    // Sit cleanly below top-left watermark when visible, or neatly at top-left edge
+    float y = (s.open && s.showWatermark) ? (58.0f * sc) : (16.0f * sc);
 
     for (int i = 0; i < 4; ++i) {
         NyxToastItem& t = s.toasts[i];
@@ -1663,26 +1671,36 @@ void NyxUi_DrawToasts(NyxUiState& s) {
         if (t.elapsed >= t.duration) { t.active = false; continue; }
 
         const float inT = EaseOutExpo(Clamp01(t.elapsed / 0.28f));
-        const float outT = t.elapsed > t.duration - 0.25f ? Clamp01((t.duration - t.elapsed) / 0.25f) : 1.0f;
-        const float slideX = (1.0f - inT) * 34.0f * sc + (1.0f - outT) * 34.0f * sc;
+        const float outT = t.elapsed > t.duration - 0.28f ? Clamp01((t.duration - t.elapsed) / 0.28f) : 1.0f;
+        const float slideX = -((1.0f - inT) * 38.0f * sc + (1.0f - outT) * 38.0f * sc);
         const float al = inT * outT;
 
-        const ImVec2 mx(disp.x - 18.0f * sc + slideX, y);
-        const ImVec2 mn(mx.x - tw, mx.y - th);
+        const ImVec2 mn(startX + slideX, y);
+        const ImVec2 mx(mn.x + tw, mn.y + th);
         const ImU32 accentCol =
             t.tone == NyxToastTone::Success ? nyx::colors::Success :
             t.tone == NyxToastTone::Warning ? nyx::colors::Warning :
             t.tone == NyxToastTone::Error   ? nyx::colors::Danger  : AccentLightU32(s);
 
-        dl->AddRectFilled(mn, mx, WithAlpha(nyx::colors::PopupBg, al), 9.0f * sc);
-        dl->AddRect(mn, mx, WithAlpha(nyx::colors::CardStroke, al), 9.0f * sc, 0, 1.0f);
-        dl->AddText(fBold, 12.5f * sc, ImVec2(mn.x + 14.0f * sc, mn.y + 11.0f * sc), WithAlpha(nyx::colors::TextPrimary, al), t.title);
-        dl->AddText(fSmall, 11.2f * sc, ImVec2(mn.x + 14.0f * sc, mn.y + 30.0f * sc), WithAlpha(nyx::colors::TextSecondary, al), t.message);
+        // Non-zero dark obsidian card with crisp crimson-accented hairline rim (LWA_COLORKEY safe)
+        dl->AddRectFilled(mn, mx, WithAlpha(IM_COL32(0x14, 0x0A, 0x0E, 0xF5), al), 10.0f * sc);
+        dl->AddRectFilledMultiColor(mn, mx,
+            WithAlpha(accentCol, al * 0.12f), IM_COL32(0, 0, 0, 0),
+            IM_COL32(0, 0, 0, 0), WithAlpha(accentCol, al * 0.05f));
+        dl->AddRect(mn, mx, WithAlpha(AccentU32(s, 0.36f), al), 10.0f * sc, 0, 1.0f);
 
+        // Crisp Nyx logo emblem on the left of every toast
+        DrawNyxLogoEmblem(dl, ImVec2(mn.x + 28.0f * sc, mn.y + th * 0.5f), 32.0f * sc, s);
+
+        dl->AddText(fBold, 13.5f * sc, ImVec2(mn.x + 54.0f * sc, mn.y + 12.0f * sc), WithAlpha(nyx::colors::TextPrimary, al), t.title);
+        dl->AddText(fSmall, 12.0f * sc, ImVec2(mn.x + 54.0f * sc, mn.y + 33.0f * sc), WithAlpha(nyx::colors::TextSecondary, al), t.message);
+
+        // Progress drain bar at bottom
         const float drain = Clamp01(1.0f - t.elapsed / t.duration);
-        dl->AddRectFilled(ImVec2(mn.x, mx.y - 2.5f * sc),
-                          ImVec2(mn.x + tw * drain, mx.y), WithAlpha(accentCol, al), 1.5f);
-        y -= (th + 9.0f * sc);
+        dl->AddRectFilled(ImVec2(mn.x + 8.0f * sc, mx.y - 3.5f * sc),
+                          ImVec2(mn.x + 8.0f * sc + (tw - 16.0f * sc) * drain, mx.y - 1.5f * sc),
+                          WithAlpha(accentCol, al), 1.5f);
+        y += (th + 10.0f * sc);
     }
 }
 

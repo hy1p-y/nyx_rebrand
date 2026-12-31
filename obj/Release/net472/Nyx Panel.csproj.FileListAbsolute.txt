@@ -36,3 +36,44 @@ C:\Users\EXO\Desktop\nyx panel\obj\Release\net472\Nyx Panel.csproj.CoreCompileIn
 C:\Users\EXO\Desktop\nyx panel\obj\Release\net472\Nyx Panel.csproj.Up2Date
 C:\Users\EXO\Desktop\nyx panel\obj\Release\net472\Nyx Panel.exe
 C:\Users\EXO\Desktop\nyx panel\obj\Release\net472\Nyx Panel.pdb
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.csproj.AssemblyReference.cache
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.csproj.SuggestedBindingRedirects.cache
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.exe.config
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.csproj.CoreCompileInputs.cache
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.sourcelink.json
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.exe
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.pdb
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\runtimes\win-x64\native\WebView2Loader.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\assets\Cinzel-Variable.ttf
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\assets\esp-noto-regular.ttf
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\assets\esp-poppins-regular.ttf
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\assets\nyx-banner.jpg
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\assets\nyx-logo-256.png
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\assets\nyx-logo.svg
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\index.html
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\loader.js
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\ui\styles.css
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\Nyx Panel.exe.config
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\Nyx Panel.exe
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\Nyx Panel.pdb
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\Microsoft.Web.WebView2.Core.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\Microsoft.Web.WebView2.WinForms.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\Microsoft.Web.WebView2.Wpf.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\WebView2Loader.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\discordrpc.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\guna.ui2.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\libc.hwid.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\newtonsoft.json.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\restsharp.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.Threading.Tasks.Extensions.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\Microsoft.Bcl.AsyncInterfaces.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.Text.Json.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.Runtime.CompilerServices.Unsafe.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.Memory.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.ValueTuple.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.Text.Encodings.Web.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.Numerics.Vectors.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\System.Buffers.dll
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\bin\Release\net472\discordrpc.pdb
+C:\Users\EXO\Desktop\Nyx panel\nyx_rebrand\obj\Release\net472\Nyx Panel.csproj.Up2Date

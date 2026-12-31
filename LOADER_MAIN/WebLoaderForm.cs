@@ -165,6 +165,22 @@ public sealed class WebLoaderForm : Form
                     "##External" + Environment.NewLine);
             }
             catch { }
+            // NyxUi.dll is injected into HD-Player and resolves its fonts/images from
+            // %TEMP%\nyx_ui_assets (it cannot see this exe's folder).
+            try
+            {
+                string srcAssets = Path.Combine(AppContext.BaseDirectory, "ui", "assets");
+                string dstAssets = Path.Combine(Path.GetTempPath(), "nyx_ui_assets");
+                if (Directory.Exists(srcAssets))
+                {
+                    Directory.CreateDirectory(dstAssets);
+                    foreach (string f in Directory.GetFiles(srcAssets))
+                    {
+                        try { File.Copy(f, Path.Combine(dstAssets, Path.GetFileName(f)), true); } catch { }
+                    }
+                }
+            }
+            catch { }
             InjectDll("LOADER_MAIN.AotBst.dll", "AotBst.dll");
             InjectDll("LOADER_MAIN.cimgui.dll", "cimgui.dll");
             InjectDll("LOADER_MAIN.NyxUi.dll", "NyxUi.dll");

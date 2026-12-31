@@ -127,6 +127,9 @@ struct NyxUiState {
     ImFont* fontSmall           = nullptr;
     ImFont* fontDisplay         = nullptr;
     ImFont* fontMono            = nullptr;
+    // Old-panel ESP fonts: name = Noto Regular 16, distance = Poppins Regular 18
+    ImFont* espFontName         = nullptr;
+    ImFont* espFontDist         = nullptr;
 
     // Optional GPU textures (when non-null, renders EXACT preview visuals!)
     //   texBanner       : assets\textures\nyx-banner.jpg
@@ -310,6 +313,7 @@ void NyxUi_Render(NyxUiState& s);
 void NyxUi_Notify(NyxUiState& s, const char* title, const char* message, NyxToastTone tone = NyxToastTone::Info);
 void NyxUi_DrawWatermark(const NyxUiState& s);
 void NyxUi_DrawToasts(NyxUiState& s);
+bool NyxUi_HasActiveToasts(const NyxUiState& s);
 
 // 2D Preview / ImDrawList Visual Helpers (uses the exact anchors & colours above)
 void NyxEsp_DrawFOVCircle(ImDrawList* dl, ImVec2 center, float radiusPx, ImU32 color, float thickness = 1.3f);

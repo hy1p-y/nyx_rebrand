@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Nyx Panel</title>
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <div class="loader-shell" id="loaderShell">
@@ -12,7 +12,7 @@
     <div class="spotlight" id="spotlight" aria-hidden="true"></div>
     <canvas class="ember-canvas" id="emberCanvas" aria-hidden="true"></canvas>
 
-    <!-- Seamless Masked Crimson Torii Banner Header (no hard cut line!) -->
+    <!-- Seamless Masked Crimson Torii Banner Header (exact preview parity) -->
     <header class="hero-banner">
       <img class="banner-img" src="assets/nyx-banner.jpg" alt="Nyx Banner" />
       <div class="titlebar">
@@ -26,14 +26,21 @@
       </div>
     </header>
 
-    <!-- SCREEN 1: LOGIN (454x499 offline UI matching preview 1:1) -->
+    <!-- SCREEN 1: LOGIN / REGISTER (420x584 matching preview 1:1) -->
     <section class="screen active" id="screenLogin">
       <div class="hero-copy">
         <div class="logo-badge-wrap">
           <img class="logo-lg" src="assets/nyx-logo.svg" alt="Nyx Logo" />
         </div>
-        <h1>Welcome back</h1>
-        <p class="subtitle">Sign in to continue to <span class="nyx-glow">Nyx Panel</span></p>
+        <h1 id="authTitle">Welcome back</h1>
+        <p class="subtitle" id="authSubtitle">Sign in to continue to <span class="nyx-glow">Nyx Panel</span></p>
+      </div>
+
+      <!-- Segmented Mode Bar with Sliding Thumb -->
+      <div class="segmented-bar" id="authModeBar">
+        <span class="seg-thumb" id="authSegThumb"></span>
+        <button type="button" class="seg-btn active" data-auth-mode="login">Sign in</button>
+        <button type="button" class="seg-btn" data-auth-mode="register">Create account</button>
       </div>
 
       <div class="error-banner" id="errorBanner" hidden>Enter username and password.</div>
@@ -60,7 +67,21 @@
           </div>
         </label>
 
-        <div class="meta-row">
+        <!-- License Key Accordion (expands smoothly on Create account) -->
+        <div class="license-wrap" id="licenseWrap">
+          <div class="license-inner">
+            <label class="field">
+              <span>License Key</span>
+              <div class="input-wrap">
+                <svg class="field-ic" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2.5 2.5"/></svg>
+                <input type="text" id="licenseKey" placeholder="NYX-XXXX-XXXX-XXXX" />
+                <span class="focus-beam"></span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="meta-row" id="metaRow">
           <label class="check-label">
             <input type="checkbox" id="rememberCheck" checked />
             <span class="check-box">
@@ -68,7 +89,7 @@
             </span>
             <span>Remember session</span>
           </label>
-          <span class="edition-pill">Crimson v2.0</span>
+          <button type="button" class="link-btn" id="forgotPwBtn">Forgot password?</button>
         </div>
 
         <button class="primary-btn" id="loginBtn" type="submit">
@@ -77,7 +98,14 @@
         </button>
       </form>
 
-      <div class="foot-note">Nyx Panel • Crimson Edition</div>
+      <div class="foot-note">
+        <button type="button" class="foot-link" id="discordBtn">
+          <svg viewBox="0 0 24 24"><path d="M18.5 6.5A14 14 0 0 0 15 5.4l-.4.8a12 12 0 0 0-5.2 0l-.4-.8a14 14 0 0 0-3.5 1.1C3.3 9.7 2.7 12.8 3 15.9a14.4 14.4 0 0 0 4.3 2.2l.9-1.4a9 9 0 0 1-1.4-.7l.3-.2a10.4 10.4 0 0 0 9.8 0l.3.2c-.4.3-.9.5-1.4.7l.9 1.4a14.4 14.4 0 0 0 4.3-2.2c.4-3.6-.6-6.7-2.5-9.4z"/><circle cx="9.2" cy="12.6" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.6" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <span>Join Community</span>
+        </button>
+        <span class="foot-sep">•</span>
+        <span>Crimson v2.0</span>
+      </div>
     </section>
 
     <!-- SCREEN 2: 6-STEP PROGRESS SPLASH -->
@@ -115,8 +143,11 @@
       <p class="subtitle">Nyx Panel overlay is ready. Press <kbd>INSERT</kbd> in-game to toggle visibility.</p>
       <button class="primary-btn compact" id="doneBtn" type="button">Close Loader</button>
     </section>
+
+    <!-- Inline Mini Toast -->
+    <div class="mini-toast" id="miniToast" hidden></div>
   </div>
 
-  <script src="loader.js?v=2"></script>
+  <script src="loader.js?v=3"></script>
 </body>
 </html>
