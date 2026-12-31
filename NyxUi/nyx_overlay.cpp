@@ -54,6 +54,9 @@ static bool g_running = true;
 static HMODULE g_self = nullptr;
 static NyxUiState g_state;
 
+// The ESP renderer bakes its (old-panel) shadow textures on this device.
+ID3D11Device* NyxOverlay_Device() { return g_dev; }
+
 static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam))

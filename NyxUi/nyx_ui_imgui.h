@@ -164,21 +164,22 @@ struct NyxUiState {
     bool FOVEnabled             = true;
     bool spinbot                = false;
 
-    // Esp tab
-    bool EspShowDragonLogo      = true;
-    bool ESPLine                = true;
-    bool ESPBox                 = true;
-    bool ESPInformation         = true;
-    bool ESPName                = true;
-    bool ESPHealth              = true;
-    bool ESPHealthText          = true;
-    bool ESPSkeleton            = true;
-    bool espdistance            = true;
-    bool EspWeapon              = true;
-    bool ESPRGB                 = false;
-    bool AimTrackLine           = false;
-    bool HackerTag              = true;
-    bool EspTimer               = true;
+    // Esp tab — defaults taken from the old panel's saved profile config.profile.cfg
+    // (C:\Users\EXO\AppData\Local\PARAXIT\Profiles\config.profile.cfg, ESP keys only).
+    bool EspShowDragonLogo      = true;  // EspShowDragonLogo=true
+    bool ESPLine                = true;  // ESPLine=true
+    bool ESPBox                 = true;  // ESPBox=true
+    bool ESPInformation         = false; // ESPInformation=false
+    bool ESPName                = false; // ESPName=false
+    bool ESPHealth              = true;  // ESPHealth=true
+    bool ESPHealthText          = false; // ESPHealthText=false
+    bool ESPSkeleton            = false; // ESPSkeleton=false
+    bool espdistance            = true;  // espdistance=true
+    bool EspWeapon              = false; // espweapon=false
+    bool ESPRGB                 = false; // ESPRGB=false
+    bool AimTrackLine           = false; // AimTrackLine=false
+    bool HackerTag              = false; // HackerTag=false
+    bool EspTimer               = false; // EspTimer=false
     bool ESPEditor              = false;
     bool EnemyTimerActive       = false;
     float EnemyTimerStart       = 0.0f;
@@ -246,34 +247,35 @@ struct NyxUiState {
     //   *Anchor        : index into kNyxAnchors (17 entries from spec)
     // ----------------------------------------------------------------
     int aimMode                 = 0;
-    int ESPLinePosition         = 0;
-    int ESPBoxStyle             = 0;
+    int ESPLinePosition         = 0;  // ESPLinePosition=Top
+    int ESPBoxStyle             = 1;  // ESPBox=true in the old config = old "ESP Box" (V1 full rect)
     int ESPBoxMode              = 4; // Dynamic (0..4 mapped below)
-    int EspNameAnchor           = 5; // "Top of box"
-    int EspDistanceAnchor       = 6; // "Bottom of box"
-    int EspHealthAnchor         = 16; // "Left side"
-    int EspWeaponAnchor         = 15; // "Right side"
+    int EspNameAnchor           = 5;  // EspNameAnchor=BoxTopCenter  -> "Top of box"
+    int EspDistanceAnchor       = 11; // EspDistanceAnchor=BoxMiddleLeft -> "Middle left"
+    int EspHealthAnchor         = 15; // EspHealthAnchor=BoxRight -> "Right side"
+    int EspWeaponAnchor         = 6;  // EspWeaponAnchor=BoxBottomCenter -> "Bottom of box"
 
     // ----------------------------------------------------------------
     // Pixel Offsets & Sizes (1:1 config keys)
     // ----------------------------------------------------------------
-    float EspWeaponIconOffsetPx     = 6.0f;
-    float EspNameOffsetPx           = 4.0f;
-    float EspBoxOffsetPx            = 0.0f;
-    float EspHealthBarOffsetPx      = 6.0f;
-    float EspSnapLineStartOffsetPx  = 0.0f;
-    float EspSnapLineEndOffsetPx    = 0.0f;
-    float EspDistanceOffsetPx       = 4.0f;
+    float EspWeaponIconOffsetPx     = 0.0f; // EspWeaponIconOffsetPx=0,0
+    float EspNameOffsetPx           = 0.0f; // EspNameOffsetPx=0,0
+    float EspBoxOffsetPx            = 0.0f; // EspBoxOffsetPx=0,0
+    float EspHealthBarOffsetPx      = 0.0f; // EspHealthBarOffsetPx=0,0
+    float EspSnapLineStartOffsetPx  = 0.0f; // EspSnapLineStartOffsetPx=0,0
+    float EspSnapLineEndOffsetPx    = 0.0f; // EspSnapLineEndOffsetPx=0,0
+    float EspDistanceOffsetPx       = 0.0f; // EspDistanceOffsetPx=0,0
     float iconsize                  = 18.0f; // 10 .. 32 px
 
     // ----------------------------------------------------------------
     // Colours (1:1 config keys; RGBA 0..1)
     // ----------------------------------------------------------------
-    // Old panel ESP defaults (main.cpp / Complementos.h): every ESP element white, health green.
+    // Old config: ESPLineColor/ESPBoxColor/ESPNameColor/ESPSkeletonColor = 255,255,255,255,
+    // ESPHealthColor = 255,0,128,0 (A,R,G,B -> green 0,128,0).
     ImVec4 ESPLineColor         = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
     ImVec4 ESPBoxColor          = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
     ImVec4 ESPNameColor         = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
-    ImVec4 ESPHealthColor       = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
+    ImVec4 ESPHealthColor       = ImVec4(0.0f, 0.502f, 0.0f, 1.0f);
     ImVec4 ESPSkeletonColor     = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
     ImVec4 AimTrackLineColor    = ImVec4(0.984f, 0.573f, 0.235f, 1.0f); // #FB923C
     ImVec4 HackerTagColor       = ImVec4(0.957f, 0.247f, 0.369f, 1.0f); // #F43F5E

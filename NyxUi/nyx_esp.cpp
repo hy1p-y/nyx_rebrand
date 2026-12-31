@@ -17,15 +17,19 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <d3d11.h>
 #include <tlhelp32.h>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <vector>
 
 #include "imgui.h"
 #include "nyx_ui_imgui.h"
 #include "nyx_esp.h"
+
+ID3D11Device* NyxOverlay_Device();  // nyx_overlay.cpp (same DLL)
 
 extern void NyxLog(const char* fmt, ...);
 
@@ -289,38 +293,155 @@ static ImU32 RgbColor(float off, float freq, int alpha)
     return IM_COL32((int)(r * 255.0f), (int)(g * 255.0f), (int)(b * 255.0f), alpha);
 }
 
-// Soft halo replacing the old panel's ImDrawList::AddShadowRect / AddShadowCircle (the old
-// imgui fork had a baked 9-slice shadow texture; 1.90.6 has no such API). A stack of thin
-// low-alpha strokes: alpha peaks right at the shape and fades out at `thick` px.
-static void GlowRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float thick,
-                     ImVec2 off, float rounding)
+// ---------------------------------------------------------------- old-panel shadows
+// The old panel's imgui fork drew its glows with ImDrawList::AddShadowRect /
+// AddShadowCircle backed by a baked distance-field texture (16 px corner field,
+// TexDistanceFieldOffset 3.8, falloff power 4.8, 15-tap gaussian blur). Vanilla imgui
+// 1.90.6 has none of that, so the exact same textures are baked here at first use and
+// drawn through ImDrawList::AddImage:
+//   - rect field 33x33 (16 + 1 + 16) drawn as the fork's 9-slice (flags=0 -> filled:
+//     every cell stretched over [obj_min - thickness .. obj_max + thickness]);
+//   - radial field 32x32 drawn as a quad around the circle.
+
+static float ShDistRect(ImVec2 p, ImVec2 mn, ImVec2 mx)
 {
-    const int a0 = (int)((col >> 24) & 0xFF);
-    const int steps = 8;
-    const float stroke = thick / (float)steps + 0.5f;
-    for (int i = steps; i >= 1; --i)
-    {
-        const float t = (float)i / (float)steps;
-        const float grow = thick * t;
-        const int a = (int)(a0 * 0.20f * (1.0f - t) * (1.0f - t) + 2.0f);
-        dl->AddRect(ImVec2(mn.x - grow + off.x, mn.y - grow + off.y),
-                    ImVec2(mx.x + grow + off.x, mx.y + grow + off.y),
-                    WithAlpha(col, a), rounding + grow, 0, stroke);
-    }
+    const ImVec2 c((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
+    const ImVec2 h((mx.x - mn.x) * 0.5f, (mx.y - mn.y) * 0.5f);
+    const ImVec2 l(p.x - c.x, p.y - c.y);
+    const ImVec2 ax(std::fabs(l.x) - h.x, std::fabs(l.y) - h.y);
+    const float ox = ax.x > 0.0f ? ax.x : 0.0f;
+    const float oy = ax.y > 0.0f ? ax.y : 0.0f;
+    float in = ax.x > ax.y ? ax.x : ax.y;
+    if (in > 0.0f) in = 0.0f;
+    return std::sqrt(ox * ox + oy * oy) + in;
 }
 
-static void GlowCircle(ImDrawList* dl, ImVec2 center, float radius, ImU32 col, float thick)
+static void ShBlurPass(const float* src, float* dst, int n, bool horizontal)
 {
-    const int a0 = (int)((col >> 24) & 0xFF);
-    const int steps = 8;
-    const float stroke = thick / (float)steps + 0.5f;
-    for (int i = steps; i >= 1; --i)
+    static const float k[15] = { 0.0f, 0.0f, 0.000003f, 0.000229f, 0.005977f, 0.060598f, 0.24173f,
+                                 0.382925f, 0.24173f, 0.060598f, 0.005977f, 0.000229f, 0.000003f, 0.0f, 0.0f };
+    const int step = horizontal ? 1 : n;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x)
+        {
+            float acc = 0.0f;
+            int off = (horizontal ? x : y) - 7;
+            const float* s = src + (y * n + x) - 7 * step;
+            for (int j = 0; j < 15; ++j, ++off, s += step)
+                if (off >= 0 && off < n) acc += (*s) * k[j];
+            dst[y * n + x] = acc;
+        }
+}
+
+static void ShBlur(float* data, int n)
+{
+    std::vector<float> tmp((size_t)n * (size_t)n);
+    ShBlurPass(data, tmp.data(), n, true);
+    ShBlurPass(tmp.data(), data, n, false);
+}
+
+static ID3D11ShaderResourceView* g_shRectSrv = nullptr;
+static ID3D11ShaderResourceView* g_shRadSrv = nullptr;
+static bool g_shTried = false;
+
+static ID3D11ShaderResourceView* ShMakeSrv(const std::vector<float>& a, int w, int h)
+{
+    ID3D11Device* dev = NyxOverlay_Device();
+    if (!dev) return nullptr;
+    std::vector<unsigned char> px((size_t)w * (size_t)h * 4);
+    for (int i = 0; i < w * h; ++i)
     {
-        const float t = (float)i / (float)steps;
-        const float grow = thick * t;
-        const int a = (int)(a0 * 0.20f * (1.0f - t) * (1.0f - t) + 2.0f);
-        dl->AddCircle(center, radius + grow, WithAlpha(col, a), 0, stroke);
+        float f = a[(size_t)i];
+        if (f < 0.0f) f = 0.0f; else if (f > 1.0f) f = 1.0f;
+        px[(size_t)i * 4 + 0] = 255;
+        px[(size_t)i * 4 + 1] = 255;
+        px[(size_t)i * 4 + 2] = 255;
+        px[(size_t)i * 4 + 3] = (unsigned char)(f * 255.0f + 0.5f);
     }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = (UINT)w; td.Height = (UINT)h; td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sd{};
+    sd.pSysMem = px.data();
+    sd.SysMemPitch = (UINT)w * 4;
+    ID3D11Texture2D* tex = nullptr;
+    if (FAILED(dev->CreateTexture2D(&td, &sd, &tex)) || !tex) return nullptr;
+    ID3D11ShaderResourceView* srv = nullptr;
+    dev->CreateShaderResourceView(tex, nullptr, &srv);
+    tex->Release();
+    return srv;
+}
+
+static bool EnsureShadowTex()
+{
+    if (g_shTried) return g_shRectSrv != nullptr && g_shRadSrv != nullptr;
+    g_shTried = true;
+    {
+        const int n = 33, cs = 16, es = 1;
+        std::vector<float> t((size_t)n * (size_t)n);
+        const ImVec2 mn((float)cs, (float)cs), mx((float)(cs + es), (float)(cs + es));
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x)
+            {
+                const float d = ShDistRect(ImVec2((float)x, (float)y), mn, mx);
+                float q = (d + 3.8f) / (float)(cs + 3.8f);
+                if (q < 0.0f) q = 0.0f; else if (q > 1.0f) q = 1.0f;
+                t[(size_t)y * n + x] = std::pow(1.0f - q, 4.8f);
+            }
+        ShBlur(t.data(), n);
+        g_shRectSrv = ShMakeSrv(t, n, n);
+    }
+    {
+        const int n = 32;
+        std::vector<float> t((size_t)n * (size_t)n);
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x)
+            {
+                const float dx = (float)x - 16.0f, dy = (float)y - 16.0f;
+                const float d = std::sqrt(dx * dx + dy * dy);
+                float q = (d + 3.8f) / 19.8f;
+                if (q < 0.0f) q = 0.0f; else if (q > 1.0f) q = 1.0f;
+                t[(size_t)y * n + x] = std::pow(1.0f - q, 4.8f);
+            }
+        ShBlur(t.data(), n);
+        g_shRadSrv = ShMakeSrv(t, n, n);
+    }
+    if (!g_shRectSrv || !g_shRadSrv) NyxLog("esp: shadow texture creation failed (dev=%p)", (void*)NyxOverlay_Device());
+    return g_shRectSrv != nullptr && g_shRadSrv != nullptr;
+}
+
+// fork AddShadowRect with flags = 0 (filled): 9-slice, the texture is stretched over
+// [min - thick .. max + thick] on every side.
+static void OldShadowRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float thick, ImVec2 off)
+{
+    if ((col & IM_COL32_A_MASK) == 0 || !EnsureShadowTex()) return;
+    static const float lo[3] = { 0.0f, 16.0f, 17.0f };
+    static const float hi[3] = { 16.0f, 17.0f, 33.0f };
+    const float k = 33.0f;
+    for (int cy = 0; cy < 3; ++cy)
+        for (int cx = 0; cx < 3; ++cx)
+        {
+            const float x0 = (cx == 0) ? mn.x - thick : (cx == 1 ? mn.x : mx.x);
+            const float x1 = (cx == 0) ? mn.x : (cx == 1 ? mx.x : mx.x + thick);
+            const float y0 = (cy == 0) ? mn.y - thick : (cy == 1 ? mn.y : mx.y);
+            const float y1 = (cy == 0) ? mn.y : (cy == 1 ? mx.y : mx.y + thick);
+            dl->AddImage((ImTextureID)(intptr_t)g_shRectSrv,
+                         ImVec2(x0 + off.x, y0 + off.y), ImVec2(x1 + off.x, y1 + off.y),
+                         ImVec2(lo[cx] / k, lo[cy] / k), ImVec2(hi[cx] / k, hi[cy] / k), col);
+        }
+}
+
+// fork AddShadowCircle: radial field stretched over the disc + `thick` px halo.
+static void OldShadowCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 col, float thick)
+{
+    if ((col & IM_COL32_A_MASK) == 0 || !EnsureShadowTex()) return;
+    dl->AddImage((ImTextureID)(intptr_t)g_shRadSrv,
+                 ImVec2(c.x - r - thick, c.y - r - thick),
+                 ImVec2(c.x + r + thick, c.y + r + thick),
+                 ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), col);
 }
 
 // ---------------------------------------------------------------- old-panel drawing
@@ -358,16 +479,16 @@ static void DrawOldBoxV2(ImDrawList* dl, float XBox, float YBox, float WBox, flo
     {
         float yMin = y - (shadowPad + thickness) * 0.5f;
         float yMax = y + (shadowPad + thickness) * 0.5f;
-        GlowRect(dl, ImVec2(x - shadowPad * 0.5f, yMin), ImVec2(x + len + shadowPad * 0.5f, yMax),
-                 col, shadowThick, shadowOffset, 5.0f);
+        OldShadowRect(dl, ImVec2(x - shadowPad * 0.5f, yMin), ImVec2(x + len + shadowPad * 0.5f, yMax),
+                      col, shadowThick, shadowOffset);
         dl->AddLine(ImVec2(x, y), ImVec2(x + len, y), col, thickness);
     };
     auto VLine = [&](float x, float y, float len)
     {
         float xMin = x - (shadowPad + thickness) * 0.5f;
         float xMax = x + (shadowPad + thickness) * 0.5f;
-        GlowRect(dl, ImVec2(xMin, y - shadowPad * 0.5f), ImVec2(xMax, y + len + shadowPad * 0.5f),
-                 col, shadowThick, shadowOffset, 5.0f);
+        OldShadowRect(dl, ImVec2(xMin, y - shadowPad * 0.5f), ImVec2(xMax, y + len + shadowPad * 0.5f),
+                      col, shadowThick, shadowOffset);
         dl->AddLine(ImVec2(x, y), ImVec2(x, y + len), col, thickness);
     };
 
@@ -590,7 +711,8 @@ void NyxEsp_Render(const NyxUiState& s)
 
         const float dx = E.bone[0][0] - g.lx, dy = E.bone[0][1] - g.ly, dz = E.bone[0][2] - g.lz;
         const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (!std::isfinite(dist) || dist < 1.5f || dist > 100.0f) continue;
+        // old config: Esprender=80 -> ESP draw range clamped to 80 m
+        if (!std::isfinite(dist) || dist < 1.5f || dist > 80.0f) continue;
 
         // Old-panel geometry: the box is anchored on the HEAD bone and the feet and is
         // centred on the head bone's X (not on the all-bones bbox centre: an arm sticking
@@ -605,7 +727,7 @@ void NyxEsp_Render(const NyxUiState& s)
         const float CornerWidth  = CornerHeight * 0.65f;
         if (CornerHeight < 4.0f) continue;
 
-        // ---- box (old ESPBoxV2)
+        // ---- box: old "ESP Box" (ESPBoxV1, full 1.5 px rect) / "ESP Cornered Box" (ESPBoxV2)
         if (s.ESPBox)
         {
             float XBox = head.x - CornerWidth * 0.5f;
@@ -614,7 +736,10 @@ void NyxEsp_Render(const NyxUiState& s)
             float HBox = CornerHeight + 20.0f;
             ImU32 col = rgb ? RgbColor(0.0f, rgbFreq, 255)
                             : (E.knocked ? kRed : Vec4U32(s.ESPBoxColor));
-            DrawOldBoxV2(dl, XBox, YBox, WBox, HBox, col);
+            if (s.ESPBoxStyle == 1) // old ESPBoxV1: plain AddRect(..., 1.5f)
+                dl->AddRect(ImVec2(XBox, YBox), ImVec2(XBox + WBox, YBox + HBox), col, 0.0f, 0, 1.5f);
+            else                    // old ESPBoxV2: 2 px corner strokes + 10 px shadow
+                DrawOldBoxV2(dl, XBox, YBox, WBox, HBox, col);
         }
 
         // ---- snapline
@@ -652,72 +777,86 @@ void NyxEsp_Render(const NyxUiState& s)
             }
         }
 
-        // ---- info card (old ESPInfo): bar + hp strip + hp circle + name + distance + KNOCKED
-        if (s.ESPInformation || s.ESPName || s.ESPHealth || s.espdistance)
+        // ---- info card (old ESPInfo): black pill + hp strip + hp dot + name + distance + KNOCKED
         {
-            const char* nm = "[BOT]";
-            char distBuf[32];
-            std::snprintf(distBuf, sizeof(distBuf), "%dm", (int)dist);
-
-            const ImVec2 nameSz = fName->CalcTextSizeA(fName->FontSize, FLT_MAX, 0.0f, nm);
-            const ImVec2 distSz = fDist->CalcTextSizeA(fDist->FontSize, FLT_MAX, 0.0f, distBuf);
-
-            const float circleDiameter = 20.0f;
-            const float paddingLeft = 10.0f;
-            const float paddingRight = 25.0f;
-            const float distanceRightMargin = 5.0f;
-            const float barHeight = 3.0f;
-            const float bgHeight = 18.0f;
-
-            const float barWidth = circleDiameter + paddingLeft + nameSz.x + paddingRight +
-                                   distSz.x + distanceRightMargin;
-            const float barX = head.x - barWidth * 0.5f;
-            const float barY = head.y - bgHeight - 4.0f;
-
-            float hpPct = 1.0f;
-            // The entity copy leaves hp = 0 when the hp chain could not be read (the builder
-            // only overwrites +0x2c on a successful non-zero read) -> treat 0 as "unknown"
-            // and show full health, like the old panel's hpOk gate did.
-            if (E.hp > 0 && E.hp < 1000)
-                hpPct = (E.hp < 231) ? (E.hp / 200.0f) : (E.hp / 500.0f);
-            if (hpPct < 0.0f) hpPct = 0.0f; else if (hpPct > 1.0f) hpPct = 1.0f;
-            const float filledWidth = barWidth * hpPct;
-
-            // red -> health colour lerp
-            const float r = 1.0f + (s.ESPHealthColor.x - 1.0f) * hpPct;
-            const float gg = 0.0f + s.ESPHealthColor.y * hpPct;
-            const float b = 0.0f + s.ESPHealthColor.z * hpPct;
-            const ImU32 hpCol = IM_COL32((int)(r * 255.0f), (int)(gg * 255.0f), (int)(b * 255.0f), 255);
-
-            dl->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barWidth, barY + bgHeight),
-                              IM_COL32(0, 0, 0, 192), 2.0f);
-
-            GlowRect(dl, ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight),
-                     hpCol, 20.0f, ImVec2(0, 0), 5.0f);
-            dl->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight),
-                              hpCol, 2.0f);
-
-            const ImVec2 circleCenter(barX + 9.0f, barY + bgHeight * 0.5f + 1.5f);
-            const float circleR = (bgHeight - barHeight) * 0.5f - 2.0f;
-            dl->AddCircleFilled(circleCenter, circleR, hpCol);
-            GlowCircle(dl, circleCenter, circleR, hpCol, 30.0f);
-
-            const float textX = barX + circleDiameter + paddingLeft;
-            const float textY = barY + (bgHeight - nameSz.y) * 0.5f + 3.0f;
-            ImU32 nameCol = rgb ? RgbColor(0.3f, rgbFreq, 255) : Vec4U32(s.ESPNameColor);
-            dl->AddText(fName, fName->FontSize, ImVec2(textX, textY - 2.0f), nameCol, nm);
-
-            const ImVec2 distPos(barX + barWidth - distSz.x - distanceRightMargin, barY + 3.0f);
-            ImU32 distCol = rgb ? RgbColor(0.3f, rgbFreq, 255) : Vec4U32(s.ESPNameColor);
-            dl->AddText(fDist, fDist->FontSize, distPos, distCol, distBuf);
-
-            if (E.knocked)
+            const bool showName = s.ESPInformation || s.ESPName;
+            const bool showDist = s.ESPInformation || s.espdistance;
+            const bool showHp   = s.ESPInformation || s.ESPHealth;
+            if (showName || showDist || showHp)
             {
-                const char* ks = "KNOCKED";
-                const ImVec2 ksz = fDist->CalcTextSizeA(fDist->FontSize, FLT_MAX, 0.0f, ks);
-                dl->AddText(fDist, fDist->FontSize,
-                            ImVec2(head.x - ksz.x * 0.5f, barY - ksz.y - 1.0f),
-                            IM_COL32(255, 70, 70, 255), ks);
+                const char* nm = "[BOT]";
+                char distBuf[32];
+                std::snprintf(distBuf, sizeof(distBuf), "%dm", (int)dist);
+
+                const ImVec2 nameSz = fName->CalcTextSizeA(fName->FontSize, FLT_MAX, 0.0f, nm);
+                const ImVec2 distSz = fDist->CalcTextSizeA(fDist->FontSize, FLT_MAX, 0.0f, distBuf);
+                const float nameW = showName ? nameSz.x : 0.0f;
+                const float distW = showDist ? distSz.x : 0.0f;
+
+                const float circleDiameter = 20.0f;
+                const float paddingLeft = 10.0f;
+                const float paddingRight = 25.0f;
+                const float distanceRightMargin = 5.0f;
+                const float barHeight = 3.0f;
+                const float bgHeight = 18.0f;
+
+                const float barWidth = circleDiameter + paddingLeft + nameW + paddingRight +
+                                       distW + distanceRightMargin;
+                const float barX = head.x - barWidth * 0.5f;
+                const float barY = head.y - bgHeight - 4.0f;
+
+                float hpPct = 1.0f;
+                // The entity copy leaves hp = 0 when the hp chain could not be read (the builder
+                // only overwrites +0x2c on a successful non-zero read) -> treat 0 as "unknown"
+                // and show full health, like the old panel's hpOk gate did.
+                if (E.hp > 0 && E.hp < 1000)
+                    hpPct = (E.hp < 231) ? (E.hp / 200.0f) : (E.hp / 500.0f);
+                if (hpPct < 0.0f) hpPct = 0.0f; else if (hpPct > 1.0f) hpPct = 1.0f;
+                const float filledWidth = barWidth * hpPct;
+
+                // red -> health colour lerp (old ImLerp(red, healthcolor, pct))
+                const float r = 1.0f + (s.ESPHealthColor.x - 1.0f) * hpPct;
+                const float gg = 0.0f + s.ESPHealthColor.y * hpPct;
+                const float b = 0.0f + s.ESPHealthColor.z * hpPct;
+                const ImU32 hpCol = IM_COL32((int)(r * 255.0f), (int)(gg * 255.0f), (int)(b * 255.0f), 255);
+
+                dl->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barWidth, barY + bgHeight),
+                                  IM_COL32(0, 0, 0, 192), 2.0f);
+
+                if (showHp)
+                {
+                    OldShadowRect(dl, ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight),
+                                  hpCol, 20.0f, ImVec2(0, 0));
+                    dl->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight),
+                                      hpCol, 2.0f);
+
+                    const ImVec2 circleCenter(barX + 9.0f, barY + bgHeight * 0.5f + 1.5f);
+                    const float circleR = (bgHeight - barHeight) * 0.5f - 2.0f;
+                    dl->AddCircleFilled(circleCenter, circleR, hpCol);
+                    OldShadowCircle(dl, circleCenter, circleR, hpCol, 30.0f);
+                }
+
+                const float textX = barX + circleDiameter + paddingLeft;
+                const float textY = barY + (bgHeight - nameSz.y) * 0.5f + 3.0f;
+                if (showName)
+                    dl->AddText(fName, fName->FontSize, ImVec2(textX, textY - 2.0f),
+                                rgb ? RgbColor(0.3f, rgbFreq, 255) : Vec4U32(s.ESPNameColor), nm);
+
+                if (showDist)
+                {
+                    const ImVec2 distPos(barX + barWidth - distSz.x - distanceRightMargin, barY + 3.0f);
+                    dl->AddText(fDist, fDist->FontSize, distPos,
+                                rgb ? RgbColor(0.3f, rgbFreq, 255) : Vec4U32(s.ESPNameColor), distBuf);
+                }
+
+                if (E.knocked)
+                {
+                    const char* ks = "KNOCKED";
+                    const ImVec2 ksz = fDist->CalcTextSizeA(fDist->FontSize, FLT_MAX, 0.0f, ks);
+                    dl->AddText(fDist, fDist->FontSize,
+                                ImVec2(head.x - ksz.x * 0.5f, barY - ksz.y - 1.0f),
+                                IM_COL32(255, 70, 70, 255), ks);
+                }
             }
         }
     }
