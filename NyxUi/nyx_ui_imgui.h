@@ -173,7 +173,7 @@ struct NyxUiState {
     bool ESPName                = true;  // old config ESPName=false refers to the client's own tag; the overlay pill always draws the name
     bool ESPHealth              = true;  // ESPHealth=true
     bool ESPHealthText          = false; // ESPHealthText=false
-    bool ESPSkeleton            = true;  // old panel screenshots: bones drawn
+    bool ESPSkeleton            = false; // ESPSkeleton=false
     bool espdistance            = true;  // espdistance=true
     bool EspWeapon              = false; // espweapon=false
     bool ESPRGB                 = false; // ESPRGB=false
@@ -270,13 +270,13 @@ struct NyxUiState {
     // ----------------------------------------------------------------
     // Colours (1:1 config keys; RGBA 0..1)
     // ----------------------------------------------------------------
-    // Old panel rack screenshots (analysis\host_esp.png): ESP elements = mint/turquoise (30,210,128),
-    // health strip = pure green (0,248,0), skeleton drawn.
-    ImVec4 ESPLineColor         = ImVec4(0.118f, 0.824f, 0.502f, 1.0f);
-    ImVec4 ESPBoxColor          = ImVec4(0.118f, 0.824f, 0.502f, 1.0f);
-    ImVec4 ESPNameColor         = ImVec4(0.118f, 0.824f, 0.502f, 1.0f);
-    ImVec4 ESPHealthColor       = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
-    ImVec4 ESPSkeletonColor     = ImVec4(0.118f, 0.824f, 0.502f, 1.0f);
+    // Old config: ESPLineColor/ESPBoxColor/ESPNameColor/ESPSkeletonColor = 255,255,255,255,
+    // ESPHealthColor = 255,0,128,0 (A,R,G,B -> green 0,128,0). Source values only.
+    ImVec4 ESPLineColor         = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+    ImVec4 ESPBoxColor          = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+    ImVec4 ESPNameColor         = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+    ImVec4 ESPHealthColor       = ImVec4(0.0f, 0.502f, 0.0f, 1.0f);
+    ImVec4 ESPSkeletonColor     = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
     // AimTrackLineColor=255,255,0,0 / HackerTagColor=255,255,0,0  -> A,R,G,B = opaque red
     ImVec4 AimTrackLineColor    = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);       // config: 255,255,0,0
     ImVec4 HackerTagColor       = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);       // config: 255,255,0,0
