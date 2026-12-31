@@ -169,8 +169,8 @@ struct NyxUiState {
     bool EspShowDragonLogo      = true;  // EspShowDragonLogo=true
     bool ESPLine                = true;  // ESPLine=true
     bool ESPBox                 = true;  // ESPBox=true
-    bool ESPInformation         = false; // ESPInformation=false
-    bool ESPName                = false; // ESPName=false
+    bool ESPInformation         = true;  // old panel ESPInfo bar on (name + distance + hp pill, as in the old screenshots)
+    bool ESPName                = true;  // old config ESPName=false refers to the client's own tag; the overlay pill always draws the name
     bool ESPHealth              = true;  // ESPHealth=true
     bool ESPHealthText          = false; // ESPHealthText=false
     bool ESPSkeleton            = false; // ESPSkeleton=false

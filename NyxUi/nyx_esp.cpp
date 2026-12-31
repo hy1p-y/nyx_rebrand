@@ -561,16 +561,7 @@ void NyxEsp_Render(const NyxUiState& s)
             float XBox = PlayerPosHead.x - (CornerWidth / 2);
             float YBox = PlayerPosHead.y - 10.0f;
             ImU32 boxColorToUse_v1;
-            if (RgbMode) {
-                // old comment: "/* ... RGB logic ... */ placeholder" - the old build left this
-                // branch as IM_COL32_WHITE; it uses the same sin-rainbow as ESPBoxV2 here.
-                double time = getCurrentTime();
-                float frequency = rgbSpeed;
-                float red = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time));
-                float green = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time + 2.0 * M_PI / 3.0));
-                float blue = 0.5f * (1.0f + std::sin(2.0 * M_PI * frequency * time + 4.0 * M_PI / 3.0));
-                boxColorToUse_v1 = ImGui::ColorConvertFloat4ToU32(ImVec4(red, green, blue, 1.0f));
-            }
+            if (RgbMode) { /* ... RGB logic ... */ boxColorToUse_v1 = IM_COL32_WHITE; /*placeholder*/ }
             else { boxColorToUse_v1 = isKnocked ? IM_COL32(255, 0, 0, 255) : ImGui::GetColorU32(boxColornormalv1); }
             vList->AddRect(ImVec2(XBox, YBox), ImVec2(XBox + CornerWidth, YBox + CornerHeight + 20.0f), boxColorToUse_v1, 0.0f, ImDrawFlags_None, 1.5f);
         }
@@ -886,8 +877,8 @@ void NyxEsp_Render(const NyxUiState& s)
 
             vList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barWidth, barY + bgHeight), IM_COL32(0, 0, 0, 192), 2.0f);
 
-            const bool showHp = s.ESPInformation || s.ESPHealth;   // new-state sub-gate (old ESPInfo drew it always)
-            if (showHp) {
+            // old ESPInfo drew hp strip + dot, name and distance unconditionally
+            {
                 vList->AddShadowRect(ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight), colorSaludU32, 20.f, ImVec2(0, 0), 0, 5.f);
                 vList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + filledWidth, barY + barHeight), colorSaludU32, 2.0f);
 
@@ -900,8 +891,8 @@ void NyxEsp_Render(const NyxUiState& s)
             float textY = barY + (bgHeight - nameTextSize.y) / 2.0f + 3.0f;
             ImVec2 cursor(textX, textY - 2.0f);
 
-            const bool showName = s.ESPInformation || s.ESPName;   // new-state sub-gate
-            if (showName) {
+            // old ESPInfo: name text unconditional
+            {
                 for (size_t i = 0; i < strEspNameScan.size(); ) {
                     unsigned int c = 0;
                     int char_len = ImTextCharFromUtf8(&c, strEspNameScan.c_str() + i, strEspNameScan.c_str() + strEspNameScan.size());
@@ -922,8 +913,8 @@ void NyxEsp_Render(const NyxUiState& s)
 
             ImVec2 distancePosition(barX + barWidth - distTextSize.x - distanceRightMargin, barY + 3.0f);
 
-            const bool showDist = s.ESPInformation || s.espdistance;   // new-state sub-gate
-            if (showDist) {
+            // old ESPInfo: distance text unconditional
+            {
                 if (RgbMode) {
                     double time = getCurrentTime();
                     float frequency = rgbSpeed;
