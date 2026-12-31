@@ -17,6 +17,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -67,6 +68,47 @@ static bool Finite3(const float* p)
     return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
 }
 
+// BlueStacks game window lookup (same logic as nyx_overlay.cpp's FindBlueStacksWindow).
+struct EspBsCtx { DWORD pid; HWND best; bool bestQt; };
+static BOOL CALLBACK EspBsEnumProc(HWND h, LPARAM lp)
+{
+    EspBsCtx* c = (EspBsCtx*)lp;
+    DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    if (pid != c->pid || !IsWindowVisible(h)) return TRUE;
+    char cls[128] = {0};
+    GetClassNameA(h, cls, 128);
+    if (lstrcmpiA(cls, "NyxPanelOverlay") == 0 || lstrcmpiA(cls, "Overlay") == 0) return TRUE;
+    if (strstr(cls, "QWindow"))
+    {
+        if (!c->bestQt) { c->best = h; c->bestQt = true; }
+        return TRUE;
+    }
+    if (!c->best && !c->bestQt) c->best = h;
+    return TRUE;
+}
+static HWND EspFindBlueStacksWindow()
+{
+    HWND w = FindWindowA("BlueStacksApp", nullptr);
+    if (w) return w;
+    DWORD targetPid = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE)
+    {
+        PROCESSENTRY32 pe; pe.dwSize = sizeof(pe);
+        if (Process32First(snap, &pe))
+        {
+            do {
+                if (lstrcmpiW(pe.szExeFile, L"HD-Player.exe") == 0) { targetPid = pe.th32ProcessID; break; }
+            } while (Process32Next(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+    if (!targetPid) return nullptr;
+    EspBsCtx ctx = { targetPid, nullptr, false };
+    EnumWindows(EspBsEnumProc, (LPARAM)&ctx);
+    return ctx.best;
+}
+
 // Pull the view matrix, local player and every alive non-dead entity out of the client state.
 static bool ReadSnapshot(EspSnapshot& s)
 {
@@ -80,6 +122,27 @@ static bool ReadSnapshot(EspSnapshot& s)
         typedef void* (*Fn0)();
         void* gs = ((Fn0)(c + 0x1DE3))();
         if (!gs || !*(uint8_t*)((uint8_t*)gs + 0x70)) return false;
+
+        // Heal G+0x60 (game HWND): with it 0 the client's layout fn (FUN_180485530) never
+        // computes the screen W/H (G+0x68/0x6c stay 0) -> every ESP draw command is skipped
+        // and the client's own aim/W2S clip rect is 0. The working 87fca01 build wrote this
+        // from EngineDiagThread ("engine: healed G+0x60"); the ported pump dropped it.
+        if (*(unsigned long long*)((uint8_t*)gs + 0x60) == 0)
+        {
+            static DWORD lastBsTry = 0;
+            DWORD nowMs = GetTickCount();
+            if (nowMs - lastBsTry >= 500)
+            {
+                lastBsTry = nowMs;
+                HWND bs = EspFindBlueStacksWindow();
+                if (bs)
+                {
+                    *(unsigned long long*)((uint8_t*)gs + 0x60) = (unsigned long long)bs;
+                    NyxLog("esp: healed G+0x60 = 0x%llX", (unsigned long long)bs);
+                }
+            }
+        }
+
         int W = *(int*)((uint8_t*)gs + 0x68);
         int H = *(int*)((uint8_t*)gs + 0x6C);
         if (W <= 0 || H <= 0 || W > 8192 || H > 8192) return false;
@@ -405,14 +468,21 @@ void NyxEsp_ClientPump()
 void NyxEsp_DisableParaxit(void* st)
 {
     if (!st) return;
-    uint8_t* p = (uint8_t*)st;
     static const int kOffs[] = { 0x58, 0x6e, 0xc4, 0xc6, 0xc7, 0xc8, 0xc9, 0xc5, 0x18, 0xcb,
                                  0x59 /* EspShowDragonLogo: legacy PARAXiT dragon badge */ };
     bool changed = false;
-    for (int o : kOffs)
+    // Runs on the client UI thread with a cached pointer: if the client recreated the
+    // settings object (reconnect) a stale pointer must not fault the UI thread.
+    __try
     {
-        if (p[o] != 0) { p[o] = 0; changed = true; }
+        uint8_t* p = (uint8_t*)st;
+        for (int i = 0; i < (int)(sizeof(kOffs) / sizeof(kOffs[0])); ++i)
+        {
+            int o = kOffs[i];
+            if (p[o] != 0) { p[o] = 0; changed = true; }
+        }
     }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return; }
     static bool logged = false;
     if (changed && !logged) { logged = true; NyxLog("esp: paraxit ESP flags neutralised (old-style overlay owns ESP)"); }
 }
