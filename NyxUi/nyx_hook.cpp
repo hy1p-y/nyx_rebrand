@@ -91,12 +91,19 @@ static void RememberName(const char* name)
 }
 
 static DWORD g_lastListLoad = 0;
+static volatile LONG g_igbCount = 0;   // igBegin hit counter (diagnostic)
+static DWORD g_igbLastLog = 0;
 
 static bool Hooked_igBegin(const char* name, bool* p_open, int flags)
 {
     // We are on the client's own UI thread here: safe place to touch its managed state.
     NyxEsp_ClientPump();
 
+    {
+        InterlockedIncrement(&g_igbCount);
+        DWORD tn = GetTickCount();
+        if (tn - g_igbLastLog >= 1000) { g_igbLastLog = tn; NyxLog("hook: igBegin hits=%ld", g_igbCount); }
+    }
     DWORD now = GetTickCount();
     if (now - g_lastListLoad > 2000)
     {

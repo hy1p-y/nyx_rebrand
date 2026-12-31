@@ -287,47 +287,59 @@ static ImU32 RgbColor(float off, float freq, int alpha)
     return IM_COL32((int)(r * 255.0f), (int)(g * 255.0f), (int)(b * 255.0f), alpha);
 }
 
-// Soft halo shaped like the old ImDrawList::AddShadowRect.
-// (1.90.6 has no AddShadowRect, so we emulate the glow with expanding rounded strokes.)
+// Soft halo replacing the old panel's ImDrawList::AddShadowRect / AddShadowCircle (the old
+// imgui fork had a baked 9-slice shadow texture; 1.90.6 has no such API). A stack of thin
+// low-alpha strokes: alpha peaks right at the shape and fades out at `thick` px.
 static void GlowRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float thick,
                      ImVec2 off, float rounding)
 {
-    int a0 = (int)((col >> 24) & 0xFF);
-    const int steps = 5;
+    const int a0 = (int)((col >> 24) & 0xFF);
+    const int steps = 8;
+    const float stroke = thick / (float)steps + 0.5f;
     for (int i = steps; i >= 1; --i)
     {
-        float t = (float)i / (float)steps;
-        float grow = thick * 0.5f * t;
-        int a = (int)(a0 * 0.35f * (1.0f - t) + a0 * 0.10f);
-        ImU32 c = WithAlpha(col, a);
+        const float t = (float)i / (float)steps;
+        const float grow = thick * t;
+        const int a = (int)(a0 * 0.20f * (1.0f - t) * (1.0f - t) + 2.0f);
         dl->AddRect(ImVec2(mn.x - grow + off.x, mn.y - grow + off.y),
                     ImVec2(mx.x + grow + off.x, mx.y + grow + off.y),
-                    c, rounding + grow, 0, thick * 0.35f);
+                    WithAlpha(col, a), rounding + grow, 0, stroke);
     }
 }
 
 static void GlowCircle(ImDrawList* dl, ImVec2 center, float radius, ImU32 col, float thick)
 {
-    int a0 = (int)((col >> 24) & 0xFF);
-    const int steps = 5;
+    const int a0 = (int)((col >> 24) & 0xFF);
+    const int steps = 8;
+    const float stroke = thick / (float)steps + 0.5f;
     for (int i = steps; i >= 1; --i)
     {
-        float t = (float)i / (float)steps;
-        float grow = thick * 0.5f * t;
-        int a = (int)(a0 * 0.35f * (1.0f - t) + a0 * 0.10f);
-        dl->AddCircle(center, radius + grow, WithAlpha(col, a), 0, thick * 0.35f);
+        const float t = (float)i / (float)steps;
+        const float grow = thick * t;
+        const int a = (int)(a0 * 0.20f * (1.0f - t) * (1.0f - t) + 2.0f);
+        dl->AddCircle(center, radius + grow, WithAlpha(col, a), 0, stroke);
     }
 }
 
 // ---------------------------------------------------------------- old-panel drawing
-// Old ESP skeleton is an 18-joint stick figure. The client stores the 18 joint vec3s at
-// entity +0x38 + i*0xc; the link list below is the same limb topology the client's own
-// skeleton draws (F_1804829b0), rendered in the old panel's style.
-static const int kSkelLinks[][2] = {
-    { 0, 12 }, { 12, 17 }, { 17, 15 }, { 15, 1 }, { 1, 11 },   // right arm
-    { 0, 13 }, { 13, 16 }, { 16, 14 }, { 14, 9 },              // left arm
-    { 2, 4 },  { 4, 7 },   { 7, 8 },                           // right leg
-    { 4, 6 },  { 6, 9 },                                       // left leg
+// Old-panel ESP skeleton: circle at the head + 10 bone lines (12 joints). Joints are
+// indices into the client entity copy's 18 vec3s (+0x38 + i*0xc); the mapping follows the
+// client's own skeleton chains (F_1804829b0):
+//   head 0x38(0)  neck 0x44(1)  hip 0x80(6)  feet 0xa4(9) / 0xb0(10)
+//   shoulders 0xc8(12) / 0xd4(13)   elbows 0x104(17) / 0xf8(16)   wrists 0xec(15) / 0xe0(14)
+// `off` is the RGB-mode phase the old panel used per bone (0.2 .. 1.1, circle 0.1).
+struct SkelLink { int a, b; float off; };
+static const SkelLink kSkelLinks[] = {
+    { 0, 1, 0.2f },    // head -> neck
+    { 1, 6, 0.3f },    // neck -> hip
+    { 6, 10, 0.4f },   // hip -> right foot
+    { 6, 9, 0.5f },    // hip -> left foot
+    { 1, 12, 0.6f },   // neck -> right shoulder
+    { 12, 17, 0.7f },  // right shoulder -> right elbow
+    { 17, 15, 0.8f },  // right elbow -> right wrist
+    { 1, 13, 0.9f },   // neck -> left shoulder
+    { 13, 16, 1.0f },  // left shoulder -> left elbow
+    { 16, 14, 1.1f },  // left elbow -> left wrist
 };
 
 // Old cornered box (ESPBoxV2) — 2 px corner strokes + glow halo.
@@ -515,6 +527,20 @@ void NyxEsp_Render(const NyxUiState& s)
             lastLog = nowLog;
             NyxLog("esp: draw ents=%d g=%dx%d rect=%.0f,%.0f %.0fx%.0f",
                    snap.n, snap.g.W, snap.g.H, g_rect.x, g_rect.y, g_rect.w, g_rect.h);
+            if (snap.n > 0)
+            {
+                // temporary geometry probe: joint screen positions of the first entity
+                const BoneEnt& E0 = snap.ents[0];
+                ImVec2 q[kBoneCount];
+                for (int i = 0; i < kBoneCount; ++i)
+                    q[i] = W2S(snap.g.m, E0.bone[i], snap.g.W, snap.g.H);
+                NyxLog("esp: e0 hp=%d kn=%d hd=%.0f,%.0f nk=%.0f,%.0f hip=%.0f,%.0f f9=%.0f,%.0f f10=%.0f,%.0f sh12=%.0f,%.0f el17=%.0f,%.0f wr15=%.0f,%.0f sh13=%.0f,%.0f el16=%.0f,%.0f wr14=%.0f,%.0f",
+                       E0.hp, (int)E0.knocked,
+                       q[0].x, q[0].y, q[1].x, q[1].y, q[6].x, q[6].y,
+                       q[9].x, q[9].y, q[10].x, q[10].y,
+                       q[12].x, q[12].y, q[17].x, q[17].y, q[15].x, q[15].y,
+                       q[13].x, q[13].y, q[16].x, q[16].y, q[14].x, q[14].y);
+            }
         }
     }
 
@@ -562,8 +588,16 @@ void NyxEsp_Render(const NyxUiState& s)
         const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (!std::isfinite(dist) || dist < 1.5f || dist > 100.0f) continue;
 
-        const ImVec2 head((minX + maxX) * 0.5f, minY);
-        const float CornerHeight = maxY - minY;
+        // Old-panel geometry: the box is anchored on the HEAD bone and the feet and is
+        // centred on the head bone's X (not on the all-bones bbox centre: an arm sticking
+        // out sideways used to drag the whole box off the player).
+        if (!ok[0]) continue;
+        float bottomY = -1e9f;
+        if (ok[9])  bottomY = pt[9].y;
+        if (ok[10] && pt[10].y > bottomY) bottomY = pt[10].y;
+        if (bottomY < -1e8f) bottomY = maxY; // feet not projected: fall back to bbox bottom
+        const ImVec2 head = pt[0];
+        const float CornerHeight = std::fabs(head.y - bottomY);
         const float CornerWidth  = CornerHeight * 0.65f;
         if (CornerHeight < 4.0f) continue;
 
@@ -594,24 +628,24 @@ void NyxEsp_Render(const NyxUiState& s)
             dl->AddLine(start, head, col, 1.5f); // old EsplineWidth default 1.5
         }
 
-        // ---- skeleton (old ESPBones)
-        if (s.ESPSkeleton && dist > 1.0f && ok[0])
+        // ---- skeleton (old ESPBones: 12-joint figure, circle at the head, 2.5 px lines)
+        if (s.ESPSkeleton && dist > 1.0f && ok[0] && ok[1] && ok[6])
         {
             const float boneThickness = 2.5f;
-            for (const auto& L : kSkelLinks)
-            {
-                if (!ok[L[0]] || !ok[L[1]]) continue;
-                ImU32 col = E.knocked ? kRed
-                           : (rgb ? RgbColor(0.1f + 0.1f * (float)L[1], rgbFreq, 255)
-                                  : Vec4U32(s.ESPSkeletonColor));
-                dl->AddLine(pt[L[0]], pt[L[1]], col, boneThickness);
-            }
+            const ImU32 skCol = E.knocked ? kRed : Vec4U32(s.ESPSkeletonColor);
             float distFactor = 100.0f / dist;
             if (distFactor < 0.5f) distFactor = 0.5f; else if (distFactor > 1.5f) distFactor = 1.5f;
-            float circleSize = 2.0f * distFactor;
-            ImU32 hcol = E.knocked ? kRed
-                       : (rgb ? RgbColor(0.1f, rgbFreq, 255) : Vec4U32(s.ESPSkeletonColor));
-            dl->AddCircle(head, circleSize, hcol, 0, boneThickness);
+            const float circleSize = 2.0f * distFactor;
+            dl->AddCircle(pt[0], circleSize,
+                          E.knocked ? kRed : (rgb ? RgbColor(0.1f, rgbFreq, 255) : skCol),
+                          0, boneThickness);
+            for (const auto& L : kSkelLinks)
+            {
+                if (!ok[L.a] || !ok[L.b]) continue;
+                ImU32 col = E.knocked ? kRed
+                           : (rgb ? RgbColor(L.off, rgbFreq, 255) : skCol);
+                dl->AddLine(pt[L.a], pt[L.b], col, boneThickness);
+            }
         }
 
         // ---- info card (old ESPInfo): bar + hp strip + hp circle + name + distance + KNOCKED
@@ -637,7 +671,10 @@ void NyxEsp_Render(const NyxUiState& s)
             const float barY = head.y - bgHeight - 4.0f;
 
             float hpPct = 1.0f;
-            if (E.hp >= 0 && E.hp < 1000)
+            // The entity copy leaves hp = 0 when the hp chain could not be read (the builder
+            // only overwrites +0x2c on a successful non-zero read) -> treat 0 as "unknown"
+            // and show full health, like the old panel's hpOk gate did.
+            if (E.hp > 0 && E.hp < 1000)
                 hpPct = (E.hp < 231) ? (E.hp / 200.0f) : (E.hp / 500.0f);
             if (hpPct < 0.0f) hpPct = 0.0f; else if (hpPct > 1.0f) hpPct = 1.0f;
             const float filledWidth = barWidth * hpPct;

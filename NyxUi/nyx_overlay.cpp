@@ -921,6 +921,20 @@ static DWORD WINAPI MainThread(LPVOID)
 
         ImGui::Render();
 
+        {
+            // diagnostic: overlay visibility / click-through / foreground state once a second
+            static DWORD ovlLog = 0;
+            DWORD tnow = GetTickCount();
+            if (tnow - ovlLog >= 1000)
+            {
+                ovlLog = tnow;
+                HWND fg = GetForegroundWindow();
+                ImDrawData* dd = ImGui::GetDrawData();
+                NyxLog("ovl: show=%d click=%d fg=%s vtx=%d", (int)g_show, (int)g_clickable,
+                       fg == g_hwnd ? "overlay" : "other", dd ? dd->TotalVtxCount : -1);
+            }
+        }
+
         const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // = colour key -> transparent
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
         g_ctx->ClearRenderTargetView(g_rtv, clear);

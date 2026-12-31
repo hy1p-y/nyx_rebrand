@@ -269,11 +269,12 @@ struct NyxUiState {
     // ----------------------------------------------------------------
     // Colours (1:1 config keys; RGBA 0..1)
     // ----------------------------------------------------------------
-    ImVec4 ESPLineColor         = ImVec4(0.937f, 0.137f, 0.235f, 1.0f); // #EF233C
-    ImVec4 ESPBoxColor          = ImVec4(1.000f, 0.894f, 0.902f, 1.0f); // #FFE4E6
-    ImVec4 ESPNameColor         = ImVec4(1.000f, 1.000f, 1.000f, 1.0f); // #FFFFFF
-    ImVec4 ESPHealthColor       = ImVec4(0.204f, 0.827f, 0.600f, 1.0f); // #34D399
-    ImVec4 ESPSkeletonColor     = ImVec4(1.000f, 0.420f, 0.506f, 1.0f); // #FF6B81
+    // Old panel ESP defaults (main.cpp / Complementos.h): every ESP element white, health green.
+    ImVec4 ESPLineColor         = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+    ImVec4 ESPBoxColor          = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+    ImVec4 ESPNameColor         = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+    ImVec4 ESPHealthColor       = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
+    ImVec4 ESPSkeletonColor     = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
     ImVec4 AimTrackLineColor    = ImVec4(0.984f, 0.573f, 0.235f, 1.0f); // #FB923C
     ImVec4 HackerTagColor       = ImVec4(0.957f, 0.247f, 0.369f, 1.0f); // #F43F5E
     ImVec4 FOVColor             = ImVec4(0.937f, 0.137f, 0.235f, 1.0f); // #EF233C
