@@ -81,12 +81,27 @@ bool setup_done = false;
 // so we scan this process's own committed private memory once for that magic and
 // validate the hit with cCpus=pVM+0x38 in [1,64] and VMMGetCpuById(pVM,0)!=0
 // (live-verified 2026-12-25 on HD-Player 5.14: exactly one valid UVM, cCpus=8).
+static void* FindUvmRegion(const uint8_t* p, size_t sz, void* (*getCpu)(void*, unsigned))
+{
+    const uint32_t kUvmMagic = 0x19700823u;
+    __try {
+        for (size_t off = 0; off + 16 <= sz; off += 8) {
+            if (*(const uint32_t*)(p + off) != kUvmMagic) continue;
+            void* pVM = *(void* const*)(p + off + 8);
+            if (!pVM || ((uintptr_t)pVM & 7)) continue;
+            __try {
+                const unsigned ncpu = *(const uint32_t*)((const uint8_t*)pVM + 0x38);
+                if (ncpu >= 1 && ncpu <= 64 && getCpu(pVM, 0) != nullptr) return pVM;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return nullptr;
+}
+
 static void* FindPvmZ(HMODULE vmm)
 {
-    typedef void* (*GetCpuByIdFn)(void*, unsigned);
-    auto getCpu = (GetCpuByIdFn)GetProcAddress(vmm, "VMMGetCpuById");
+    auto getCpu = (void* (*)(void*, unsigned))GetProcAddress(vmm, "VMMGetCpuById");
     if (!getCpu) return nullptr;
-    const uint32_t kUvmMagic = 0x19700823u;
     SYSTEM_INFO si; GetSystemInfo(&si);
     uintptr_t a = (uintptr_t)si.lpMinimumApplicationAddress;
     const uintptr_t end = (uintptr_t)si.lpMaximumApplicationAddress;
@@ -113,22 +128,12 @@ static void* FindPvmZ(HMODULE vmm)
     size_t n = 0;
     for (const Reg& r : regs) {
         ++n;
-        const uint8_t* p = (const uint8_t*)r.base;
-        __try {
-            for (size_t off = 0; off + 16 <= r.sz; off += 8) {
-                if (*(const uint32_t*)(p + off) != kUvmMagic) continue;
-                void* pVM = *(void* const*)(p + off + 8);
-                if (!pVM || ((uintptr_t)pVM & 7)) continue;
-                __try {
-                    const unsigned ncpu = *(const uint32_t*)((const uint8_t*)pVM + 0x38);
-                    if (ncpu >= 1 && ncpu <= 64 && getCpu(pVM, 0) != nullptr) {
-                        FFLog("oldesp: FindPvmZ hit in region %zu/%zu (size %zu KB) after %ums",
-                              n, regs.size(), r.sz / 1024, GetTickCount() - t0);
-                        return pVM;
-                    }
-                } __except (EXCEPTION_EXECUTE_HANDLER) {}
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        void* pVM = FindUvmRegion((const uint8_t*)r.base, r.sz, getCpu);
+        if (pVM) {
+            FFLog("oldesp: FindPvmZ hit in region %zu/%zu (size %zu KB) after %ums",
+                  n, regs.size(), r.sz / 1024, GetTickCount() - t0);
+            return pVM;
+        }
     }
     FFLog("oldesp: FindPvmZ scanned %zu regions in %ums, no UVM", regs.size(), GetTickCount() - t0);
     return nullptr;
