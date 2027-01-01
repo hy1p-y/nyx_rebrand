@@ -21,6 +21,7 @@
     <None Remove="LOADER_MAIN.cimgui.dll" />
     <None Remove="LOADER_MAIN.Client.dll" />
     <None Remove="LOADER_MAIN.NyxUi.dll" />
+    <None Remove="LOADER_MAIN.interception.dll" />
     <None Remove="costura.costura.dll.compressed" />
     <None Remove="costura.costura.pdb.compressed" />
     <None Remove="costura.discordrpc.dll.compressed" />
@@ -46,6 +47,7 @@
     <EmbeddedResource Include="LOADER_MAIN.cimgui.dll" LogicalName="LOADER_MAIN.cimgui.dll" />
     <EmbeddedResource Include="LOADER_MAIN.Client.dll" LogicalName="LOADER_MAIN.Client.dll" />
     <EmbeddedResource Include="LOADER_MAIN.NyxUi.dll" LogicalName="LOADER_MAIN.NyxUi.dll" />
+    <EmbeddedResource Include="LOADER_MAIN.interception.dll" LogicalName="LOADER_MAIN.interception.dll" />
     <EmbeddedResource Include="costura.costura.dll.compressed" LogicalName="costura.costura.dll.compressed" />
     <EmbeddedResource Include="costura.costura.pdb.compressed" LogicalName="costura.costura.pdb.compressed" />
     <EmbeddedResource Include="costura.discordrpc.dll.compressed" LogicalName="costura.discordrpc.dll.compressed" />

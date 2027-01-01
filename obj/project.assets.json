@@ -190,11 +190,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "C:\\Users\\EXO\\Desktop\\nyx panel\\Nyx Panel.csproj",
+      "projectUniqueName": "C:\\Users\\EXO\\Desktop\\Nyx panel\\nyx_rebrand\\Nyx Panel.csproj",
       "projectName": "Nyx Panel",
-      "projectPath": "C:\\Users\\EXO\\Desktop\\nyx panel\\Nyx Panel.csproj",
+      "projectPath": "C:\\Users\\EXO\\Desktop\\Nyx panel\\nyx_rebrand\\Nyx Panel.csproj",
       "packagesPath": "C:\\Users\\EXO\\.nuget\\packages\\",
-      "outputPath": "C:\\Users\\EXO\\Desktop\\nyx panel\\obj\\",
+      "outputPath": "C:\\Users\\EXO\\Desktop\\Nyx panel\\nyx_rebrand\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
         "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"

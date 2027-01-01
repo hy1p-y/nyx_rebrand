@@ -40,6 +40,7 @@ const char* const kAimModes[6] = {
 };
 
 const char* const kLinePositions[3] = { "Top", "Center", "Bottom" };
+const char* const kLineStyles[3]    = { "Line", "Curved", "Stairs" };
 const char* const kBoxStyles[3]     = { "Cornered", "Full", "Rounded" };
 
 const char* const kNyxAnchors[17] = {
@@ -130,6 +131,9 @@ const char* VkToLabel(int vk) {
     static char buf[16];
     if (vk <= 0) return "Bind";
     if (vk == 0x2D) return "INSERT";
+    if (vk == 0x01) return "LMB";
+    if (vk == 0x02) return "RMB";
+    if (vk == 0x04) return "MMB";
     if (vk == 0x10) return "SHIFT";
     if (vk == 0x11) return "CTRL";
     if (vk == 0x12) return "ALT";
@@ -1088,7 +1092,45 @@ void ColorTile(const char* id, const char* label, const char* desc, ImVec4* colo
 // Tab Content Renderers (All 5 Tabs: Aim, Esp, Colors, Extras, Misc)
 // ----------------------------------------------------------------------------
 void RenderAimTab(NyxUiState& s) {
+    // Aimbot Read Only owns targeting while enabled: force the other aim paths off.
+    if (s.aimbotReadOnly) {
+        s.aimMode = 0;
+        s.kcsafeSilentAim = false;
+        s.forceaim = false;
+    }
+
     DrawPaneHeader("Aim", "Targeting priorities, weapon handling, and smoothing curves", s);
+
+    CardScope cro = BeginSectionCard("Aimbot Read Only", "Host mouse-stroke aim - zero guest memory writes", s);
+    char roDesc[224];
+    const char* roText = "Host input aim via mouse strokes - zero guest memory writes";
+    if (s.aimbotReadOnly) {
+        if (s.key_aimbotReadOnly <= 0) {
+            std::snprintf(roDesc, sizeof(roDesc), "Active - no keybind set (bind a key) | guest writes 0");
+        } else if (s.aimReadOnlyPhase == 4) {
+            std::snprintf(roDesc, sizeof(roDesc), "Tracking ID %u  ang %.2f  dist %.1f m | %llu strokes | writes 0",
+                          s.aimReadOnlyTargetId, s.aimReadOnlyAngle, s.aimReadOnlyDist,
+                          s.aimReadOnlyStrokes);
+        } else if (s.aimReadOnlyPhase == 5) {
+            std::snprintf(roDesc, sizeof(roDesc), "Calibrating - keep F1 look mode on, release fire | writes 0");
+        } else if (s.aimReadOnlyPhase == 6) {
+            std::snprintf(roDesc, sizeof(roDesc), "Trigger held - turn F1 look mode on | writes 0");
+        } else if (s.aimReadOnlyPhase == 3) {
+            std::snprintf(roDesc, sizeof(roDesc), "Active - scanning, no target in cone | writes 0");
+        } else if (s.aimReadOnlyPhase == 2) {
+            std::snprintf(roDesc, sizeof(roDesc), "Active - waiting for game state | writes 0");
+        } else if (s.aimReadOnlyCalibrated) {
+            std::snprintf(roDesc, sizeof(roDesc), "Ready - hold trigger in F1 look mode | %llu strokes | writes 0",
+                          s.aimReadOnlyStrokes);
+        } else {
+            std::snprintf(roDesc, sizeof(roDesc), "Hold trigger - calibration pending | writes 0");
+        }
+        roText = roDesc;
+    }
+    RowToggle("aimbotReadOnly", "Aimbot Read Only", roText, &s.aimbotReadOnly, s, true,
+              &s.key_aimbotReadOnly, "Read Only", nyx::colors::Success);
+    EndSectionCard(cro, s);
+
     CardScope c0 = BeginSectionCard("Targeting Mode", "Select how target priority is computed", s);
     RowCombo("##aimMode", "Aim Mode", "Primary target selection strategy", &s.aimMode, kAimModes, 6, s, true);
     EndSectionCard(c0, s);
@@ -1141,9 +1183,19 @@ void RenderEspTab(NyxUiState& s) {
 
     CardScope c1 = BeginSectionCard("Geometry & Lines", "2D overlay boxes, snaplines, and skeleton", s);
     RowToggle("ESPLine", "Esp Line", "Snapline connecting origin to target", &s.ESPLine, s, true);
-    if (s.ESPLine) RowCombo("##ESPLinePosition", "Line Origin", "", &s.ESPLinePosition, kLinePositions, 3, s, false, true);
+    if (s.ESPLine)
+    {
+        RowCombo("##ESPLinePosition", "Line Origin", "", &s.ESPLinePosition, kLinePositions, 3, s, false, true);
+        RowCombo("##ESPLineStyle", "Line Style", "", &s.ESPLineStyle, kLineStyles, 3, s, false, true);
+        RowSlider("ESPLineWidth", "Line Width", "", &s.ESPLineWidth, 0.5f, 6.0f, " px", 1, s, false, true);
+    }
     RowToggle("ESPBox", "Esp Box", "Draw bounding box around players", &s.ESPBox, s, false);
-    if (s.ESPBox) RowCombo("##ESPBoxStyle", "Box Style", "", &s.ESPBoxStyle, kBoxStyles, 3, s, false, true);
+    if (s.ESPBox)
+    {
+        RowCombo("##ESPBoxStyle", "Box Style", "", &s.ESPBoxStyle, kBoxStyles, 3, s, false, true);
+        RowToggle("ESPBoxFilled", "Fill Box", "Draw translucent fill inside the box", &s.ESPBoxFilled, s, false);
+    }
+    RowSlider("EspDrawDistance", "ESP Draw Dist", "Maximum ESP draw range", &s.EspDrawDistance, 10.0f, 100.0f, " m", 0, s, false, true);
     RowToggle("ESPSkeleton", "Esp Skeleton", "Articulated bone structure and joints", &s.ESPSkeleton, s, false);
     RowToggle("AimTrackLine", "Aim Track Line", "Highlight locked target trajectory", &s.AimTrackLine, s, false);
     EndSectionCard(c1, s);
@@ -1202,7 +1254,7 @@ void RenderColorsTab(NyxUiState& s) {
         for (float gx = pm.x; gx < px.x; gx += 14.0f * sc) dl->AddLine(ImVec2(gx, pm.y), ImVec2(gx, px.y), IM_COL32(255, 255, 255, 11));
         for (float gy = pm.y; gy < px.y; gy += 14.0f * sc) dl->AddLine(ImVec2(pm.x, gy), ImVec2(px.x, gy), IM_COL32(255, 255, 255, 11));
         const ImVec2 mc((pm.x + px.x) * 0.5f, (pm.y + px.y) * 0.5f + 2.0f * sc);
-        NyxEsp_DrawFOVCircle(dl, mc, 30.0f * sc, WithAlpha(Vec4ToU32(s.FOVColor), 0.55f), 1.2f);
+        dl->AddCircle(mc, 30.0f * sc, WithAlpha(Vec4ToU32(s.FOVColor), 0.55f), 64, 1.2f);
         dl->AddLine(ImVec2(mc.x, pm.y + 2.0f), ImVec2(mc.x, mc.y - 20.0f * sc), Vec4ToU32(s.ESPLineColor), 1.2f);
         dl->AddRect(ImVec2(mc.x - 16.0f * sc, mc.y - 20.0f * sc), ImVec2(mc.x + 16.0f * sc, mc.y + 26.0f * sc), Vec4ToU32(s.ESPBoxColor), 0.0f, 0, 1.4f);
         dl->AddRectFilled(ImVec2(mc.x - 22.0f * sc, mc.y - 16.0f * sc), ImVec2(mc.x - 19.0f * sc, mc.y + 26.0f * sc), Vec4ToU32(s.ESPHealthColor));
@@ -1453,29 +1505,10 @@ void RenderEspEditorSheet(NyxUiState& s, ImVec2 winPos, ImVec2 winSize) {
     dl->PushClipRect(cvMin, cvMax, true);
     for (float gx = cvMin.x; gx < cvMax.x; gx += 26.0f * sc) dl->AddLine(ImVec2(gx, cvMin.y), ImVec2(gx, cvMax.y), IM_COL32(255, 255, 255, 10));
     for (float gy = cvMin.y; gy < cvMax.y; gy += 26.0f * sc) dl->AddLine(ImVec2(cvMin.x, gy), ImVec2(cvMax.x, gy), IM_COL32(255, 255, 255, 10));
-
-    const float t = static_cast<float>(ImGui::GetTime());
-    const ImVec2 center((cvMin.x + cvMax.x) * 0.5f, (cvMin.y + cvMax.y) * 0.5f);
-    const ImVec2 bMin(center.x - 62.0f * sc, center.y - 110.0f * sc + std::sin(t * 1.4f) * 2.5f * sc);
-    const ImVec2 bMax(center.x + 62.0f * sc, bMin.y + 224.0f * sc);
-
-    if (s.FOVEnabled) NyxEsp_DrawFOVCircle(dl, center, std::min(130.0f, s.FOV * 0.65f) * sc, WithAlpha(Vec4ToU32(s.FOVColor), 0.42f));
-    if (s.ESPLine) NyxEsp_DrawSnapLine(dl, ImVec2(cvMax.x - cvMin.x, cvMax.y - cvMin.y), ImVec2(center.x - cvMin.x, bMin.y - cvMin.y), s.ESPLinePosition, 0, 0, Vec4ToU32(s.ESPLineColor));
-    if (s.ESPSkeleton) {
-        const ImVec2 joints[11] = {
-            ImVec2(center.x, bMin.y + 28 * sc), ImVec2(center.x, bMin.y + 52 * sc), ImVec2(center.x, bMin.y + 124 * sc),
-            ImVec2(center.x - 32 * sc, bMin.y + 62 * sc), ImVec2(center.x + 32 * sc, bMin.y + 62 * sc),
-            ImVec2(center.x - 36 * sc, bMin.y + 118 * sc), ImVec2(center.x + 36 * sc, bMin.y + 118 * sc),
-            ImVec2(center.x - 14 * sc, bMin.y + 130 * sc), ImVec2(center.x + 14 * sc, bMin.y + 130 * sc),
-            ImVec2(center.x - 14 * sc, bMin.y + 212 * sc), ImVec2(center.x + 14 * sc, bMin.y + 212 * sc),
-        };
-        NyxEsp_DrawSkeleton(dl, joints, Vec4ToU32(s.ESPSkeletonColor), 1.9f * sc);
-    }
-    if (s.ESPBox) NyxEsp_DrawBox(dl, bMin, bMax, s.ESPBoxStyle, Vec4ToU32(s.ESPBoxColor), 2.0f * sc);
-    if (s.ESPHealth) NyxEsp_DrawHealthBar(dl, bMin, bMax, 0.84f + std::sin(t) * 0.08f, s.EspHealthAnchor, s.EspHealthBarOffsetPx * sc, Vec4ToU32(s.ESPHealthColor), s.ESPHealthText, fSmall, 10.5f * sc);
-    if (s.ESPName) NyxEsp_DrawAnchoredText(dl, bMin, bMax, "Nyx_Target", s.EspNameAnchor, s.EspNameOffsetPx * sc, Vec4ToU32(s.ESPNameColor), fBold, 12.0f * sc);
-    if (s.espdistance) NyxEsp_DrawAnchoredText(dl, bMin, bMax, "28m", s.EspDistanceAnchor, s.EspDistanceOffsetPx * sc, IM_COL32(230, 232, 240, 235), fSmall, 11.0f * sc);
-    if (s.EspWeapon) NyxEsp_DrawWeaponTag(dl, bMin, bMax, "M4A1", s.EspWeaponAnchor, s.EspWeaponIconOffsetPx * sc, s.iconsize * sc, Vec4ToU32(s.ICONCOLOR), fSmall, 10.0f * sc);
+    const char* previewNote = "Live ESP is rendered in-game";
+    const ImVec2 noteSz = fSmall->CalcTextSizeA(12.0f * sc, 1000.0f, 0.0f, previewNote);
+    dl->AddText(fSmall, 12.0f * sc, ImVec2((cvMin.x + cvMax.x - noteSz.x) * 0.5f, (cvMin.y + cvMax.y - noteSz.y) * 0.5f),
+                nyx::colors::TextTertiary, previewNote);
     dl->PopClipRect();
 
     // Right controls list
@@ -1683,6 +1716,164 @@ void NyxUi_DrawToasts(NyxUiState& s) {
         dl->AddRectFilled(ImVec2(mn.x, mx.y - 2.5f * sc),
                           ImVec2(mn.x + tw * drain, mx.y), WithAlpha(accentCol, al), 1.5f);
         y -= (th + 9.0f * sc);
+    }
+}
+
+void NyxUi_DrawAdbStatus(const NyxUiState& s, int status, float elapsedSec, float resultSec,
+                         ImVec2 areaMin, ImVec2 areaMax)
+{
+    struct AdbAnim { float appear = 0.0f; float progress = 0.0f; int lastStatus = 0; };
+    static AdbAnim a;
+    if (status == 0) { a = AdbAnim{}; return; }
+    if (status != a.lastStatus)
+    {
+        if (status == 1) { a.appear = 0.0f; a.progress = 0.0f; }
+        else if (a.lastStatus == 0) { a.progress = 0.0f; }
+        a.lastStatus = status;
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
+    const float dt = std::min(std::max(io.DeltaTime, 0.001f), 0.05f);
+    const float kAppear = 1.0f - std::exp(-16.0f * dt);
+    const float kProg   = 1.0f - std::exp(-6.5f * dt);
+
+    float targetProgress = 0.94f;
+    float fade = 1.0f;
+    if (status == 1)
+    {
+        const float t = std::max(elapsedSec, 0.0f);
+        targetProgress = 0.94f * (1.0f - std::exp(-t / 4.2f));
+    }
+    else if (status == 2)
+    {
+        targetProgress = 1.0f;
+        if (resultSec > 1.05f) fade = Clamp01(1.0f - (resultSec - 1.05f) / 0.38f);
+    }
+    else
+    {
+        targetProgress = a.progress;
+        if (resultSec > 1.9f) fade = Clamp01(1.0f - (resultSec - 1.9f) / 0.38f);
+    }
+    if (fade <= 0.001f) return;
+
+    a.appear += (1.0f - a.appear) * kAppear;
+    a.progress += (targetProgress - a.progress) * kProg;
+    if (std::fabs(targetProgress - a.progress) < 0.0006f) a.progress = targetProgress;
+    a.progress = Clamp01(a.progress);
+
+    const float sc = s.uiScale;
+    if (areaMax.x <= areaMin.x || areaMax.y <= areaMin.y)
+    {
+        areaMin = ImVec2(0.0f, 0.0f);
+        areaMax = io.DisplaySize;
+    }
+    const float vis = Clamp01(a.appear) * Clamp01(fade);
+    if (vis <= 0.002f) return;
+
+    const float W = 330.0f * sc;
+    const float H = 56.0f * sc;
+    const float cx = (areaMin.x + areaMax.x) * 0.5f;
+    const float slide = (1.0f - EaseOutExpo(Clamp01(a.appear))) * 12.0f * sc;
+    const float x0 = cx - W * 0.5f;
+    const float y0 = areaMin.y + 94.0f * sc - slide;
+    const ImVec2 mn(x0, y0), mx(x0 + W, y0 + H);
+    const float round = 12.0f * sc;
+
+    const ImU32 accent = status == 2 ? nyx::colors::Success
+                       : status == 3 ? nyx::colors::Danger
+                                     : AccentU32(s, 1.0f);
+    const ImU32 accentLt = status == 2 ? IM_COL32(0x6E, 0xE7, 0xBB, 0xFF)
+                         : status == 3 ? IM_COL32(0xFC, 0xA5, 0xA5, 0xFF)
+                                       : AccentLightU32(s, 1.0f);
+    auto A = [vis](ImU32 c, float mult = 1.0f) { return WithAlpha(c, Clamp01(vis * mult)); };
+
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(ImVec2(mn.x - 4.0f * sc, mn.y - 4.0f * sc), ImVec2(mx.x + 4.0f * sc, mx.y + 4.0f * sc),
+                      A(accent, 0.05f), round + 4.0f * sc);
+    dl->AddRectFilled(ImVec2(mn.x - 1.0f * sc, mn.y + 1.5f * sc), ImVec2(mx.x + 1.0f * sc, mx.y + 3.0f * sc),
+                      A(IM_COL32(0, 0, 0, 0xFF), 0.30f), round + 1.0f * sc);
+    dl->AddRectFilled(mn, mx, WithAlpha(IM_COL32(0x11, 0x09, 0x0D, 0xF5), vis), round);
+    dl->AddRect(mn, mx, A(accent, 0.32f), round, 0, 1.0f);
+    dl->AddLine(ImVec2(mn.x + round, mn.y + 1.0f * sc), ImVec2(mx.x - round, mn.y + 1.0f * sc),
+                A(IM_COL32(255, 255, 255, 255), 0.07f), 1.0f);
+
+    const float pad = 13.0f * sc;
+    const ImVec2 ic(mn.x + pad + 12.0f * sc, mn.y + 19.0f * sc);
+    const float ir = 12.0f * sc;
+    dl->AddRectFilled(ImVec2(ic.x - ir, ic.y - ir), ImVec2(ic.x + ir, ic.y + ir), A(accent, 0.14f), 7.0f * sc);
+    dl->AddRect(ImVec2(ic.x - ir, ic.y - ir), ImVec2(ic.x + ir, ic.y + ir), A(accent, 0.40f), 7.0f * sc, 0, 1.0f);
+    if (status == 1)
+    {
+        const float ang = static_cast<float>(ImGui::GetTime()) * 4.4f;
+        dl->PathArcTo(ic, 5.4f * sc, ang, ang + 4.35f, 20);
+        dl->PathStroke(A(accentLt, 1.0f), 0, 1.8f * sc);
+    }
+    else if (status == 2)
+    {
+        const ImVec2 pa(ic.x - 5.0f * sc, ic.y + 0.5f * sc);
+        const ImVec2 pb(ic.x - 1.3f * sc, ic.y + 4.2f * sc);
+        const ImVec2 pc(ic.x + 5.7f * sc, ic.y - 4.6f * sc);
+        dl->AddLine(pa, pb, A(accentLt, 1.0f), 2.0f * sc);
+        dl->AddLine(pb, pc, A(accentLt, 1.0f), 2.0f * sc);
+    }
+    else
+    {
+        dl->AddLine(ImVec2(ic.x - 4.2f * sc, ic.y - 4.2f * sc), ImVec2(ic.x + 4.2f * sc, ic.y + 4.2f * sc), A(accentLt, 1.0f), 1.9f * sc);
+        dl->AddLine(ImVec2(ic.x + 4.2f * sc, ic.y - 4.2f * sc), ImVec2(ic.x - 4.2f * sc, ic.y + 4.2f * sc), A(accentLt, 1.0f), 1.9f * sc);
+    }
+
+    ImFont* fBold  = s.fontBold  ? s.fontBold  : ImGui::GetFont();
+    ImFont* fSmall = s.fontSmall ? s.fontSmall : ImGui::GetFont();
+    ImFont* fMono  = s.fontMono  ? s.fontMono  : fSmall;
+
+    const char* title = status == 1 ? "Connecting to emulator"
+                      : status == 2 ? "ADB Connected" : "Connection Failed";
+    char pct[16];
+    if (status == 3) std::snprintf(pct, sizeof(pct), "--");
+    else std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(std::lround(a.progress * 100.0f)));
+
+    const float tx = mn.x + pad + 24.0f * sc + 9.0f * sc;
+    dl->AddText(fBold, 12.4f * sc, ImVec2(tx, mn.y + 10.5f * sc), A(nyx::colors::TextPrimary, 1.0f), title);
+
+    const ImVec2 ps = fMono->CalcTextSizeA(11.8f * sc, 1000.0f, 0.0f, pct);
+    dl->AddText(fMono, 11.8f * sc, ImVec2(mx.x - pad - ps.x, mn.y + 11.5f * sc), A(accentLt, 1.0f), pct);
+
+    const float bx0 = mn.x + pad;
+    const float bx1 = mx.x - pad;
+    const float by  = mn.y + 36.0f * sc;
+    const float bh  = 5.0f * sc;
+    const float br  = bh * 0.5f;
+    const ImVec2 bMin(bx0, by), bMax(bx1, by + bh);
+    dl->AddRectFilled(bMin, bMax, A(IM_COL32(255, 255, 255, 255), 0.09f), br);
+    dl->AddRect(bMin, bMax, A(IM_COL32(255, 255, 255, 255), 0.05f), br, 0, 1.0f);
+
+    const float p = Clamp01(a.progress);
+    const float fillW = (bx1 - bx0) * p;
+    if (fillW > bh)
+    {
+        const ImVec2 fMin(bx0, by), fMax(bx0 + fillW, by + bh);
+        dl->AddRectFilled(fMin, fMax, A(accent, 0.92f), br);
+        if (status != 3)
+        {
+            dl->PushClipRect(fMin, fMax, true);
+            const float headW = 46.0f * sc;
+            const ImU32 white = IM_COL32(255, 255, 255, 255);
+            dl->AddRectFilledMultiColor(ImVec2(std::max(fMin.x, fMax.x - headW), by), fMax,
+                                        A(accentLt, 0.0f), A(accentLt, 0.85f), A(accentLt, 0.85f), A(accentLt, 0.0f));
+            if (status == 1)
+            {
+                const float bandW = 52.0f * sc;
+                const float sweep = std::fmod(static_cast<float>(ImGui::GetTime()) * 0.42f, 1.0f);
+                const float sx = fMin.x - bandW + (fillW + bandW) * sweep;
+                dl->AddRectFilledMultiColor(ImVec2(sx, by), ImVec2(sx + bandW, by + bh),
+                                            A(white, 0.0f), A(white, 0.28f), A(white, 0.28f), A(white, 0.0f));
+            }
+            dl->PopClipRect();
+            const ImVec2 lead(fMax.x - br, by + br);
+            const float pulse = status == 1 ? 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.2f) : 0.0f;
+            dl->AddCircleFilled(lead, bh * (1.35f + 0.20f * pulse), A(accentLt, 0.16f), 16);
+            dl->AddCircleFilled(lead, bh * 0.60f, A(IM_COL32(255, 255, 255, 255), 0.72f), 12);
+        }
     }
 }
 
@@ -2057,91 +2248,4 @@ void NyxUi_Render(NyxUiState& s) {
     ImGui::PopStyleVar(3);
 }
 
-// ============================================================================
-// 2D Preview / ImDrawList Visual Helpers
-// ============================================================================
-void NyxEsp_DrawFOVCircle(ImDrawList* dl, ImVec2 center, float radiusPx, ImU32 color, float thickness) {
-    if (dl && radiusPx > 1.0f) dl->AddCircle(center, radiusPx, color, 64, thickness);
-}
 
-void NyxEsp_DrawSnapLine(ImDrawList* dl, ImVec2 screenSize, ImVec2 targetPos, int positionEnum,
-                         float startOffsetPx, float endOffsetPx, ImU32 color, float thickness) {
-    if (!dl) return;
-    ImVec2 start(screenSize.x * 0.5f, startOffsetPx);
-    if (positionEnum == 1) start.y = screenSize.y * 0.5f + startOffsetPx;
-    else if (positionEnum == 2) start.y = screenSize.y - startOffsetPx;
-    dl->AddLine(start, ImVec2(targetPos.x, targetPos.y + endOffsetPx), color, thickness);
-}
-
-void NyxEsp_DrawBox(ImDrawList* dl, ImVec2 mn, ImVec2 mx, int styleEnum, ImU32 color, float thickness) {
-    if (!dl) return;
-    if (styleEnum == 1) {
-        dl->AddRect(mn, mx, color, 0.0f, 0, thickness);
-    } else if (styleEnum == 2) {
-        dl->AddRect(mn, mx, color, 10.0f, 0, thickness);
-    } else {
-        const float cw = (mx.x - mn.x) * 0.24f;
-        const float ch = (mx.y - mn.y) * 0.16f;
-        dl->AddLine(mn, ImVec2(mn.x + cw, mn.y), color, thickness);
-        dl->AddLine(mn, ImVec2(mn.x, mn.y + ch), color, thickness);
-        dl->AddLine(ImVec2(mx.x, mn.y), ImVec2(mx.x - cw, mn.y), color, thickness);
-        dl->AddLine(ImVec2(mx.x, mn.y), ImVec2(mx.x, mn.y + ch), color, thickness);
-        dl->AddLine(ImVec2(mn.x, mx.y), ImVec2(mn.x + cw, mx.y), color, thickness);
-        dl->AddLine(ImVec2(mn.x, mx.y), ImVec2(mn.x, mx.y - ch), color, thickness);
-        dl->AddLine(mx, ImVec2(mx.x - cw, mx.y), color, thickness);
-        dl->AddLine(mx, ImVec2(mx.x, mx.y - ch), color, thickness);
-    }
-}
-
-void NyxEsp_DrawSkeleton(ImDrawList* dl, const ImVec2* j, ImU32 color, float thickness) {
-    if (!dl || !j) return;
-    static const int bones[10][2] = { {0,1},{1,2},{1,3},{1,4},{3,5},{4,6},{2,7},{2,8},{7,9},{8,10} };
-    for (const auto& b : bones) dl->AddLine(j[b[0]], j[b[1]], color, thickness);
-    for (int i = 0; i < 11; ++i) dl->AddCircleFilled(j[i], thickness * 1.35f, color, 10);
-}
-
-void NyxEsp_DrawHealthBar(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float hpRatio,
-                          int anchorEnum, float offsetPx, ImU32 fillColor, bool drawText,
-                          ImFont* font, float fontSize) {
-    if (!dl) return;
-    const float hp = Clamp01(hpRatio);
-    const bool right = (anchorEnum == 15);
-    const float bx = right ? (mx.x + offsetPx) : (mn.x - offsetPx - 4.0f);
-    const float h = mx.y - mn.y;
-    dl->AddRectFilled(ImVec2(bx, mn.y), ImVec2(bx + 4.0f, mx.y), IM_COL32(0, 0, 0, 145), 2.0f);
-    dl->AddRectFilled(ImVec2(bx, mx.y - h * hp), ImVec2(bx + 4.0f, mx.y), fillColor, 2.0f);
-    if (drawText && font) {
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), "%d HP", static_cast<int>(hp * 100.0f));
-        const ImVec2 ts = font->CalcTextSizeA(fontSize, 200.0f, 0.0f, buf);
-        const float tx = right ? (bx + 8.0f) : (bx - ts.x - 5.0f);
-        dl->AddText(font, fontSize, ImVec2(tx, mx.y - h * hp - ts.y * 0.35f), fillColor, buf);
-    }
-}
-
-void NyxEsp_DrawAnchoredText(ImDrawList* dl, ImVec2 mn, ImVec2 mx, const char* text,
-                             int anchorEnum, float offsetPx, ImU32 color, ImFont* font, float fontSize) {
-    if (!dl || !text || !font) return;
-    const ImVec2 ts = font->CalcTextSizeA(fontSize, 500.0f, 0.0f, text);
-    const float cx = (mn.x + mx.x) * 0.5f;
-    ImVec2 pos(cx - ts.x * 0.5f, mn.y - ts.y - offsetPx);
-    if (anchorEnum == 6 || anchorEnum == 2) pos = ImVec2(cx - ts.x * 0.5f, mx.y + offsetPx);
-    else if (anchorEnum == 15) pos = ImVec2(mx.x + offsetPx + 6.0f, (mn.y + mx.y - ts.y) * 0.5f);
-    else if (anchorEnum == 16) pos = ImVec2(mn.x - ts.x - offsetPx - 6.0f, (mn.y + mx.y - ts.y) * 0.5f);
-    dl->AddText(font, fontSize, ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 175), text);
-    dl->AddText(font, fontSize, pos, color, text);
-}
-
-void NyxEsp_DrawWeaponTag(ImDrawList* dl, ImVec2 mn, ImVec2 mx, const char* weaponLabel,
-                          int anchorEnum, float offsetPx, float iconSizePx, ImU32 color,
-                          ImFont* font, float fontSize) {
-    if (!dl || !weaponLabel || !font) return;
-    const ImVec2 ts = font->CalcTextSizeA(fontSize, 300.0f, 0.0f, weaponLabel);
-    const float bw = std::max(iconSizePx + 18.0f, ts.x + 14.0f);
-    const float bh = iconSizePx + 4.0f;
-    const float x = (anchorEnum == 16) ? (mn.x - offsetPx - bw) : (mx.x + offsetPx);
-    const float y = mn.y + 12.0f;
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + bh), IM_COL32(15, 8, 11, 200), 4.0f);
-    dl->AddRect(ImVec2(x, y), ImVec2(x + bw, y + bh), WithAlpha(color, 0.55f), 4.0f);
-    dl->AddText(font, fontSize, ImVec2(x + (bw - ts.x) * 0.5f, y + (bh - ts.y) * 0.5f), color, weaponLabel);
-}

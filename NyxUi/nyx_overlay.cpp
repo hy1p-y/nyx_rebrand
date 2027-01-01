@@ -5,18 +5,22 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <dwmapi.h>
 #include <wincodec.h>
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
 #include <cstdint>
 #include <vector>
+#include <atomic>
 #include <tlhelp32.h>
 
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include "nyx_ui_imgui.h"
+#include "nyx_esp_render.h"
+#include "nyx_aim_readonly.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 extern "C" bool NyxHook_Install();
@@ -88,8 +92,12 @@ static bool CreateOverlayWindow()
         wc.lpszClassName, L"NyxPanelOverlay", WS_POPUP,
         0, 0, g_w, g_h, nullptr, nullptr, g_self, nullptr);
     if (!g_hwnd) return false;
-    // black (RGB 0,0,0) clear colour = fully transparent; everything ImGui draws stays visible
-    SetLayeredWindowAttributes(g_hwnd, RGB(0, 0, 0), 0, LWA_COLORKEY);
+    // Match the old panel's per-pixel-alpha overlay window. LWA_COLORKEY turns every
+    // antialiased edge / soft shadow pixel into a solid dark pixel, which makes the ESP
+    // look bold and ragged; DWM glass + LWA_ALPHA 255 preserves the ImGui alpha channel.
+    SetLayeredWindowAttributes(g_hwnd, RGB(0, 0, 0), 255, LWA_ALPHA);
+    MARGINS margins = { -1 };
+    DwmExtendFrameIntoClientArea(g_hwnd, &margins);
     ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);
     UpdateWindow(g_hwnd);
     return true;
@@ -101,7 +109,7 @@ static bool CreateDeviceD3D()
     sd.BufferCount = 2;
     sd.BufferDesc.Width = g_w;
     sd.BufferDesc.Height = g_h;
-    sd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.BufferDesc.RefreshRate.Numerator = 0;   // native monitor refresh rate (e.g. 144 Hz / 240 Hz)
     sd.BufferDesc.RefreshRate.Denominator = 0;
     sd.Flags = 0;
@@ -131,13 +139,88 @@ static bool CreateDeviceD3D()
 // ------------------------------------------------------------------ settings binding
 // Client.dll (NativeAOT) settings object: FUN_180001dc6() returns Settings* pointer.
 // Field offsets: rea-work/decomp/Client (getter/setter pairs, menu drawer call sites).
-typedef void* (*GetSettingsFn)();
+// NOTE: never call the NativeAOT getters (0x1DC6/0x1DE3/0x1E74/0x1F25/0x5B91/0x5BB1) from
+// our Win32 threads: if a class constructor has not run yet, the getter enters the
+// class-init helper on an unmanaged thread and corrupts the client's GC state
+// (intermittent NyxCli.dll+0x3c0bd GC crash). Instead, mirror the getter's own check:
+// cctor state dword at <ctx>+8 must already be 1, then read the static storage directly.
+static bool HostReadBytes(uintptr_t address, void* out, size_t len)
+{
+    if (!address || !out || !len) return false;
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), (const void*)address, out, len, &got) && got == len;
+}
+
+static bool NxCctorReady(HMODULE client, uintptr_t ctxRva)
+{
+    int32_t state = 0;
+    return client && HostReadBytes((uintptr_t)client + ctxRva + 8, &state, sizeof(state)) && state == 1;
+}
+
+// Direct static-storage equivalents of the client getters.
+static uint8_t* NxGetGameState(HMODULE client)         // getter 0x1DE3 -> 0x17D90F0 (cctor ctx 0x17D90E0)
+{
+    return NxCctorReady(client, 0x17D90E0) ? (uint8_t*)client + 0x17D90F0 : nullptr;
+}
+static uint8_t* NxGetSettingsStorage(HMODULE client)   // getter 0x1DC6 -> 0x17D8F90 (cctor ctx 0x17D8F80)
+{
+    return NxCctorReady(client, 0x17D8F80) ? (uint8_t*)client + 0x17D8F90 : nullptr;
+}
+static uint8_t* NxGetUiState(HMODULE client)           // getter 0x1E74 -> 0x17D92A0 (cctor ctx 0x17D9290)
+{
+    return NxCctorReady(client, 0x17D9290) ? (uint8_t*)client + 0x17D92A0 : nullptr;
+}
+static uint8_t* NxGetOffsets(HMODULE client)           // getter 0x1F25 -> 0x17D94E4 (no cctor check)
+{
+    return (uint8_t*)client + 0x17D94E4;
+}
+static uint8_t* NxGetEntityTable(HMODULE client)       // getter 0x5B91 -> *(void**)(base+0x17DFCB8), cctor ctx 0x17D90E0
+{
+    if (!NxCctorReady(client, 0x17D90E0)) return nullptr;
+    uintptr_t p = 0;
+    return HostReadBytes((uintptr_t)client + 0x17DFCB8, &p, sizeof(p)) ? (uint8_t*)p : nullptr;
+}
+static uint8_t* NxGetEntityList(HMODULE client)        // getter 0x5BB1 -> *(void**)(base+0x17DFCC0), cctor ctx 0x17D91C0
+{
+    if (!NxCctorReady(client, 0x17D91C0)) return nullptr;
+    uintptr_t p = 0;
+    return HostReadBytes((uintptr_t)client + 0x17DFCC0, &p, sizeof(p)) ? (uint8_t*)p : nullptr;
+}
+
+// NativeAOT reverse P/Invoke prologue/epilogue helpers (pair 0x14990 / 0x14B30,
+// also emitted at the start/end of the exported Load entry point). They register the
+// calling thread with the runtime and put it into cooperative GC mode, so calling a
+// managed method from one of our CreateThread threads is safe. Without them, doing
+// managed allocations/UI work while a GC is in progress lets our unsuspended thread
+// mutate the heap under the collector (the NyxCli.dll+0x3c0bd GC walk crash).
+struct ReversePInvokeFrame { uintptr_t savedTransitionFrame; uintptr_t savedThread; };
+typedef void (*ReversePInvokeFn)(ReversePInvokeFrame*);
+
+static bool NxEnterManaged(HMODULE client, ReversePInvokeFrame* frame)
+{
+    if (!client || !frame) return false;
+    ReversePInvokeFn enter = (ReversePInvokeFn)((uint8_t*)client + 0x14990);
+    frame->savedTransitionFrame = 0;
+    frame->savedThread = 0;
+    enter(frame);
+    return true;
+}
+static void NxLeaveManaged(HMODULE client, ReversePInvokeFrame* frame)
+{
+    if (!client || !frame) return;
+    ReversePInvokeFn leave = (ReversePInvokeFn)((uint8_t*)client + 0x14B30);
+    leave(frame);
+}
+
 static void*  g_settings = nullptr;
 static bool   g_settingsLogged = false;
 
 struct BoolBind { bool NyxUiState::*field; int off; };
 static const BoolBind kBoolBinds[] = {
     // Aim tab
+    // Aimbot Read Only persists in reserved padding byte 0xd1 of the client settings
+    // struct (gap between bool 0xd0 and qword 0xd8; verified unused by client code).
+    { &NyxUiState::aimbotReadOnly,    0xd1 }, // Aimbot Read Only (mode 1 dry-run read/log)
     { &NyxUiState::kcsafeSilentAim,   0x2d }, // Silent Aim (Safe)
     { &NyxUiState::UnlimitedAmmo,     0x39 },
     { &NyxUiState::RapidFire,         0x2f },
@@ -200,10 +283,11 @@ static const BoolBind kBoolBinds[] = {
 
 struct FloatBind { float NyxUiState::*field; int off; };
 static const FloatBind kFloatBinds[] = {
-    { &NyxUiState::RapidFireSpeed, 0x30 },
-    { &NyxUiState::FOV,            0x5c },
-    { &NyxUiState::SpinSpeed,      0x94 },
-    { &NyxUiState::ClimbUpV2Value, 0x7c },
+    { &NyxUiState::RapidFireSpeed,   0x30 },
+    { &NyxUiState::FOV,              0x5c },
+    { &NyxUiState::EspDrawDistance,  0x64 },
+    { &NyxUiState::SpinSpeed,        0x94 },
+    { &NyxUiState::ClimbUpV2Value,   0x7c },
 };
 struct IntBind { float NyxUiState::*field; int off; float lo, hi; };
 static const IntBind kIntBinds[] = {
@@ -217,16 +301,11 @@ static void* GetSettings()
     HMODULE client = GetModuleHandleA("NyxCli.dll");
     if (!client) client = GetModuleHandleA("Client.dll");
     if (!client) return nullptr;
-    GetSettingsFn fn = (GetSettingsFn)((uint8_t*)client + 0x1DC6);
-    __try
-    {
-        g_settings = fn();
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        g_settings = nullptr;
-    }
-    if (g_settings && !g_settingsLogged)
+    // Read the static storage directly once the client has run its own cctor.
+    void* st = NxGetSettingsStorage(client);
+    if (!st) return nullptr;
+    g_settings = st;
+    if (!g_settingsLogged)
     {
         g_settingsLogged = true;
         NyxLog("settings ptr = %p (Client.dll=%p)", g_settings, client);
@@ -234,10 +313,20 @@ static void* GetSettings()
     return g_settings;
 }
 
+static constexpr int kOffEspInfo = 0xc4;
+static constexpr int kOffEspName = 0xc6;
+
 static void SyncFromSettings(void* st)
 {
     uint8_t* p = (uint8_t*)st;
-    for (const BoolBind& b : kBoolBinds) g_state.*(b.field) = p[b.off] != 0;
+    for (const BoolBind& b : kBoolBinds)
+    {
+        // 0xc6 is driven by SyncToSettings/EnsureNameRead (the client must keep
+        // reading Player_Name while the info pill is shown); do not pull it back
+        // into the UI toggle.
+        if (b.off == kOffEspName) continue;
+        g_state.*(b.field) = p[b.off] != 0;
+    }
     for (const FloatBind& f : kFloatBinds) g_state.*(f.field) = *(float*)(p + f.off);
     for (const IntBind& i : kIntBinds)
     {
@@ -257,12 +346,31 @@ static void SyncFromSettings(void* st)
     }
 }
 
+// Aimbot Read Only owns the aim path while enabled: force the competing Aim tab
+// features off in UI state and settings (aimMode is UI-only; the other two bind
+// to client settings 0x2d / 0x8f).
+static void EnforceAimReadOnlyOverrides(NyxUiState& s)
+{
+    if (!s.aimbotReadOnly) return;
+    s.aimMode = 0;
+    s.kcsafeSilentAim = false;
+    s.forceaim = false;
+}
+
 static void SyncToSettings(void* st)
 {
     uint8_t* p = (uint8_t*)st;
     for (const BoolBind& b : kBoolBinds)
     {
         uint8_t want = g_state.*(b.field) ? 1 : 0;
+        // The client's sync loop only reads Player_Name into entity+0x08 while
+        // its Config.ESPName byte (0xc6) is non-zero. The old ESP info pill always
+        // shows the player name whenever ESP Information is enabled, and the
+        // client's own renderer is disabled, so keep that read enabled.
+        if (b.off == kOffEspName) want = (g_state.ESPInformation || g_state.ESPName) ? 1 : 0;
+        else if (g_state.aimbotReadOnly &&
+                 (b.field == &NyxUiState::kcsafeSilentAim || b.field == &NyxUiState::forceaim))
+            want = 0;
         if (p[b.off] != want) { NyxLog("set off=0x%x = %d", b.off, (int)want); p[b.off] = want; }
     }
     for (const FloatBind& f : kFloatBinds)
@@ -276,6 +384,19 @@ static void SyncToSettings(void* st)
         int32_t want = (int32_t)(g_state.*(i.field) + 0.5f);
         int32_t* dst = (int32_t*)(p + i.off);
         if (*dst != want) { NyxLog("set off=0x%x = %d", i.off, (int)want); *dst = want; }
+    }
+}
+
+// Keep the client's Player_Name read enabled even while the panel is closed
+// (SyncToSettings only runs when the menu is visible).
+static void EnsureNameRead(void* st)
+{
+    if (!st) return;
+    uint8_t* p = (uint8_t*)st;
+    if ((g_state.ESPInformation || g_state.ESPName) && p[kOffEspName] == 0)
+    {
+        NyxLog("force off=0x%x = 1 (name read)", kOffEspName);
+        p[kOffEspName] = 1;
     }
 }
 
@@ -395,7 +516,12 @@ static void SetupFonts()
     g_state.fontDisplay = fDisplay ? fDisplay : g_state.fontBold;
     g_state.fontMono    = fMono ? fMono : g_state.fontSmall;
 
-    NyxLog("fonts loaded: scale=%.2f cinzel=%d (%s)", fScale, (int)hasCinzel, uiRegular);
+    // Map the old-fork widget slots used by the new menu to the new UI fonts, then
+    // add the old panel's embedded ESP fonts (Poppins 20/18, NotoRegular 16) unchanged.
+    NyxEsp_SetFonts(g_state.fontBody, g_state.fontSmall);
+    NyxEsp_LoadOldFonts(io.Fonts);
+
+    NyxLog("fonts loaded: scale=%.2f cinzel=%d (%s) oldEspFonts=1", fScale, (int)hasCinzel, uiRegular);
 }
 
 static void SetupTextures()
@@ -417,9 +543,88 @@ static void SetupTextures()
 // ------------------------------------------------------------------ main loop
 static DWORD WINAPI HookThread(LPVOID) { NyxHook_Install(); return 0; }
 
+// The rebranded NativeAOT client (NyxCli.dll) still has its own ImGui ESP renderer at
+// RVA 0x47e310, called once per frame from its frame/render routine (0x48229b). The
+// old panel's render block in NyxEsp_Render already draws all ESP from the same client
+// data, so neutralize the client's own renderer to avoid double boxes/lines/skeletons.
+static DWORD WINAPI DisableRebrandEspThread(LPVOID)
+{
+    HMODULE client = nullptr;
+    for (int i = 0; i < 200 && !client; ++i)
+    {
+        client = GetModuleHandleA("NyxCli.dll");
+        if (!client) client = GetModuleHandleA("Client.dll");
+        if (!client) Sleep(100);
+    }
+    if (!client) { NyxLog("rebrand-esp: client module not found"); return 0; }
+
+    // Expected prologue: push rbp; push r15; push r14; push r13; push r12; push rdi; push rsi; push rbx
+    static const unsigned char kExpected[12] = {
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x57, 0x56, 0x53
+    };
+    unsigned char* fn = (unsigned char*)client + 0x47E310;
+    unsigned char head[12] = {};
+    SIZE_T got = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), fn, head, sizeof(head), &got) || got != sizeof(head))
+    {
+        NyxLog("rebrand-esp: cannot read 0x47e310");
+        return 0;
+    }
+    if (head[0] == 0xC3)
+    {
+        NyxLog("rebrand-esp: already disabled (%p)", (void*)fn);
+        return 0;
+    }
+    if (memcmp(head, kExpected, sizeof(kExpected)) != 0)
+    {
+        NyxLog("rebrand-esp: unexpected prologue at %p: %02X %02X %02X %02X %02X %02X %02X %02X",
+               (void*)fn, head[0], head[1], head[2], head[3], head[4], head[5], head[6], head[7]);
+        return 0;
+    }
+    DWORD oldProt = 0;
+    if (!VirtualProtect(fn, 1, PAGE_EXECUTE_READWRITE, &oldProt))
+    {
+        NyxLog("rebrand-esp: VirtualProtect failed %lu", GetLastError());
+        return 0;
+    }
+    *fn = 0xC3; // ret: skip client's own ESP drawing, keep caller/frame logic intact
+    FlushInstructionCache(GetCurrentProcess(), fn, 1);
+    VirtualProtect(fn, 1, oldProt, &oldProt);
+    NyxLog("rebrand-esp: disabled client ESP renderer at %p (Client=%p)", (void*)fn, (void*)client);
+    return 0;
+}
+
+// Map the new NyxUi state/settings onto the old panel's ESP globals.
+static void PushEspConfig(const NyxUiState& s)
+{
+    NyxEspConfig cfg{};
+    cfg.line       = s.ESPLine;
+    cfg.info       = s.ESPInformation;
+    cfg.boxV1      = s.ESPBox && (s.ESPBoxStyle != 0); // Full / Rounded -> V1 box
+    cfg.boxV2      = s.ESPBox && (s.ESPBoxStyle == 0); // Cornered -> V2 corner box
+    cfg.boxFilled  = s.ESPBoxFilled;
+    cfg.bones      = s.ESPSkeleton;
+    cfg.showInvis  = false;
+    cfg.rgb        = s.ESPRGB;
+    cfg.lineType   = s.ESPLinePosition;
+    cfg.lineType1  = s.ESPLineStyle;
+    cfg.maxDistance = s.EspDrawDistance;
+    cfg.lineWidth  = s.ESPLineWidth;
+    cfg.rgbSpeed   = 1.0f;
+    cfg.boxColorV1    = s.ESPBoxColor;
+    cfg.boxColorV2    = s.ESPBoxColor;
+    cfg.distanceColor = s.ESPNameColor;
+    cfg.lineColor     = s.ESPLineColor;
+    cfg.nameColor     = s.ESPNameColor;
+    cfg.bonesColor    = s.ESPSkeletonColor;
+    cfg.boxFillColor  = s.ESPBoxColor;
+    cfg.healthColor   = s.ESPHealthColor;
+    NyxEsp_SetConfig(cfg);
+}
+
 // Locate the BlueStacks game window: classic class name first, then any visible
 // top-level window owned by HD-Player.exe (BlueStacks 5 uses a different class).
-// NOTE: never call GetWindowText inside the EnumWindows callback — it sends WM_GETTEXT to
+// NOTE: never call GetWindowText inside the EnumWindows callback â€” it sends WM_GETTEXT to
 // other processes and hangs on a wedged window (that's what killed the previous diag run).
 struct BsFindCtx { DWORD pid; HWND best; bool bestQt; };
 static BOOL CALLBACK BsFindProc(HWND h, LPARAM lp)
@@ -438,10 +643,24 @@ static BOOL CALLBACK BsFindProc(HWND h, LPARAM lp)
     if (!c->best && !c->bestQt) c->best = h;
     return TRUE;
 }
+static HWND FindBlueStacksGameWindow(HWND top)
+{
+    if (!top) return nullptr;
+    // Old panel used the child "HD-Player" render window (its rect is the game
+    // viewport, excluding the BlueStacks title bar / window borders). In BlueStacks 5
+    // the child is class "BlueStacksApp" / title "HD-Player" inside the Qt top-level.
+    HWND child = FindWindowExA(top, nullptr, "BlueStacksApp", nullptr);
+    if (!child) child = FindWindowExA(top, nullptr, nullptr, "HD-Player");
+    if (!child)
+    {
+        char cls[128] = {0};
+        GetClassNameA(top, cls, sizeof(cls) - 1);
+        if (strstr(cls, "BlueStacksApp")) return top;
+    }
+    return child ? child : top;
+}
 static HWND FindBlueStacksWindow()
 {
-    HWND w = FindWindowA("BlueStacksApp", nullptr);
-    if (w) return w;
     DWORD targetPid = 0;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE)
@@ -458,14 +677,26 @@ static HWND FindBlueStacksWindow()
     if (!targetPid) return nullptr;
     BsFindCtx ctx = { targetPid, nullptr, false };
     EnumWindows(BsFindProc, (LPARAM)&ctx);
-    return ctx.best;
+    return FindBlueStacksGameWindow(ctx.best);
 }
 
 // Auto ADB connect: after the loader login injects us, run the old PARAXiT client's own
 // "Connect" action (FUN_180489130, the Connect button handler). It sets the UI state
 // (UiState+0x100) to 1 "Connecting...", starts its ADB coroutine and flips to
-// 2 "Connected — hooks are active." or 3 "Connection failed.".
+// 2 "Connected â€” hooks are active." or 3 "Connection failed.".
 static volatile LONG g_adbTriggered = 0;
+
+// On-screen ADB progress card state: 0 hidden, 1 connecting, 2 connected, 3 failed.
+static std::atomic<int> g_adbUiState{ 0 };
+static std::atomic<unsigned long long> g_adbUiStart{ 0 };
+static std::atomic<unsigned long long> g_adbUiDone{ 0 };
+static void SetAdbUiState(int st)
+{
+    unsigned long long now = GetTickCount64();
+    if (st == 1) { g_adbUiStart.store(now); g_adbUiDone.store(0); }
+    else if (st >= 2) { g_adbUiDone.store(now); }
+    g_adbUiState.store(st);
+}
 
 // Diagnostic: after ADB connect, watch the client's game-data state.
 //   FUN_180001de3() -> GameData object, byte +0x70 = "valid pointer chain / in game"
@@ -480,9 +711,6 @@ static DWORD WINAPI EngineDiagThread(LPVOID)
         if (!client) Sleep(250);
     }
     if (!client) return 0;
-    typedef void* (*GetterFn)(void);
-    GetterFn getGs = (GetterFn)((uint8_t*)client + 0x1DE3);
-    GetterFn getOff = (GetterFn)((uint8_t*)client + 0x1F25);
     int lastGs = -2;
     unsigned lastBase = 0, lastAux = 0;
     unsigned lastLp = 0; float lastPx = 0, lastPy = 0, lastPz = 0;
@@ -494,9 +722,17 @@ static DWORD WINAPI EngineDiagThread(LPVOID)
         Sleep(2000);
         int gs = -1;
         unsigned base = 0, aux = 0;
-        __try { void* o = getGs(); if (o) gs = *(unsigned char*)((uint8_t*)o + 0x70); }
+        __try
+        {
+            uint8_t* o = NxGetGameState(client);
+            if (o) gs = *(unsigned char*)(o + 0x70);
+        }
         __except (EXCEPTION_EXECUTE_HANDLER) { gs = -1; }
-        __try { void* p = getOff(); if (p) { base = *(unsigned*)p; aux = *(unsigned*)((uint8_t*)p + 4); } }
+        __try
+        {
+            uint8_t* p = NxGetOffsets(client);
+            if (p) { base = *(unsigned*)p; aux = *(unsigned*)(p + 4); }
+        }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
         if (gs != lastGs || base != lastBase || aux != lastAux)
         {
@@ -528,11 +764,11 @@ static DWORD WINAPI EngineDiagThread(LPVOID)
             float px = 0, py = 0, pz = 0;
             __try
             {
-                void* o = getGs();
-                lp = *(unsigned*)((uint8_t*)o + 0xb8);
-                px = *(float*)((uint8_t*)o + 0xc0);
-                py = *(float*)((uint8_t*)o + 0xc4);
-                pz = *(float*)((uint8_t*)o + 0xc8);
+                uint8_t* o = NxGetGameState(client);
+                lp = *(unsigned*)(o + 0xb8);
+                px = *(float*)(o + 0xc0);
+                py = *(float*)(o + 0xc4);
+                pz = *(float*)(o + 0xc8);
             }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
             if (lp != lastLp || px != lastPx || py != lastPy || pz != lastPz)
@@ -546,9 +782,7 @@ static DWORD WINAPI EngineDiagThread(LPVOID)
             int ec = -1; unsigned first = 0;
             __try
             {
-                typedef void* (*Fn0)(void);
-                Fn0 getL = (Fn0)((uint8_t*)client + 0x5BB1);
-                void* s1 = getL();
+                void* s1 = NxGetEntityList(client);
                 if (s1)
                 {
                     void* b1 = *(void**)((uint8_t*)s1 + 8);
@@ -577,9 +811,7 @@ static DWORD WINAPI EngineDiagThread(LPVOID)
             bool haveSample = false, sampleEligible = false;
             __try
             {
-                typedef void* (*Fn0)(void);
-                Fn0 getT = (Fn0)((uint8_t*)client + 0x5B91);
-                void* t1 = getT();
+                void* t1 = NxGetEntityTable(client);
                 void* dict = t1 ? *(void**)((uint8_t*)t1 + 8) : nullptr;
                 void* tbl = dict ? *(void**)((uint8_t*)dict + 8) : nullptr;
                 void* arr = tbl ? *(void**)((uint8_t*)tbl + 8) : nullptr;
@@ -642,30 +874,28 @@ static DWORD WINAPI EngineDiagThread(LPVOID)
             unsigned long long ghw = 0; int gw = 0, gh = 0; float aimDist = 0, fovRad = 0;
             __try
             {
-                void* o = getGs();
-                ghw = *(unsigned long long*)((uint8_t*)o + 0x60);
-                gw = *(int*)((uint8_t*)o + 0x68);
-                gh = *(int*)((uint8_t*)o + 0x6c);
+                uint8_t* o = NxGetGameState(client);
+                ghw = *(unsigned long long*)(o + 0x60);
+                gw = *(int*)(o + 0x68);
+                gh = *(int*)(o + 0x6c);
             }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
             __try
             {
-                typedef void* (*GetSetFn)(void);
-                GetSetFn getS = (GetSetFn)((uint8_t*)client + 0x1DC6);
-                void* s = getS();
-                if (s) { aimDist = *(float*)((uint8_t*)s + 0x64); fovRad = *(float*)((uint8_t*)s + 0x5c); }
+                uint8_t* s = NxGetSettingsStorage(client);
+                if (s) { aimDist = *(float*)(s + 0x64); fovRad = *(float*)(s + 0x5c); }
             }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
             HWND realBs = FindBlueStacksWindow();
-            if (ghw == 0 && realBs != nullptr)
+            if (realBs != nullptr && ghw != (unsigned long long)(uintptr_t)realBs)
             {
                 __try
                 {
-                    void* o = getGs();
-                    *(unsigned long long*)((uint8_t*)o + 0x60) = (unsigned long long)realBs;
+                    uint8_t* o = NxGetGameState(client);
+                    if (o) *(unsigned long long*)(o + 0x60) = (unsigned long long)(uintptr_t)realBs;
                 }
                 __except (EXCEPTION_EXECUTE_HANDLER) {}
-                NyxLog("engine: healed G+0x60 = 0x%llX", (unsigned long long)realBs);
+                NyxLog("engine: healed G+0x60 = 0x%llX (was 0x%llX)", (unsigned long long)(uintptr_t)realBs, ghw);
             }
             if ((unsigned long long)realBs != lastGhW || gw != lastGw || gh != lastGh || aimDist != lastAimDist)
             {
@@ -691,23 +921,29 @@ static DWORD WINAPI AdbConnectThread(LPVOID)
     Sleep(4000); // let the client finish its startup before starting ADB
     if (InterlockedCompareExchange(&g_adbTriggered, 1, 0) != 0) return 0;
 
-    typedef void* (*GetUiStateFn)(void);
     typedef void  (*ConnectFn)(void);
-    GetUiStateFn getUi = (GetUiStateFn)((uint8_t*)client + 0x1E74); // UiState singleton getter
     ConnectFn fn = (ConnectFn)((uint8_t*)client + 0x489130);        // Connect button handler
 
     void* ui = nullptr;
-    __try { ui = getUi(); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { ui = nullptr; }
+    if (NxCctorReady(client, 0x17D9290)) ui = (uint8_t*)client + 0x17D92A0; // UiState static storage (getter 0x1E74)
     NyxLog("adb: ui state ptr = %p", ui);
 
+    // Enter managed mode before invoking the client's managed Connect handler from this
+    // native thread (see NxEnterManaged); leave on every exit path.
+    ReversePInvokeFrame revFrame{};
+    NxEnterManaged(client, &revFrame);
+
     NyxLog("adb: invoking client Connect handler at %p", fn);
+    SetAdbUiState(1);
     __try { fn(); }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
+        NxLeaveManaged(client, &revFrame);
+        SetAdbUiState(3);
         NyxLog("adb: Connect handler exception 0x%08X", GetExceptionCode());
         return 0;
     }
+    NxLeaveManaged(client, &revFrame);
 
     int last = -1;
     for (int i = 0; i < 120; ++i) // poll up to 60 s
@@ -723,20 +959,24 @@ static DWORD WINAPI AdbConnectThread(LPVOID)
             if (s == 2)
             {
                 NyxLog("adb: connected");
+                SetAdbUiState(2);
                 DWORD tid = 0;
                 HANDLE h = CreateThread(nullptr, 0, EngineDiagThread, nullptr, 0, &tid);
                 if (h) CloseHandle(h);
                 MessageBoxA(nullptr, "ADB connected", "Nyx Panel",
                     MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+                NyxLog("adb: connected popup dismissed");
                 break;
             }
             if (s == 3)
             {
                 NyxLog("adb: connection failed");
+                SetAdbUiState(3);
                 break;
             }
         }
     }
+    if (g_adbUiState.load() == 1) SetAdbUiState(3); // timed out while connecting
     return 0;
 }
 
@@ -750,6 +990,8 @@ static DWORD WINAPI MainThread(LPVOID)
 
     // cimgui hook waits for cimgui.dll on its own thread (never blocks the overlay)
     CreateThread(nullptr, 0, HookThread, nullptr, 0, nullptr);
+    // Stop the client's built-in ESP renderer so only the old panel ESP draws.
+    CreateThread(nullptr, 0, DisableRebrandEspThread, nullptr, 0, nullptr);
     // auto ADB connect (login -> inject -> client BeginAdbConnect)
     CreateThread(nullptr, 0, AdbConnectThread, nullptr, 0, nullptr);
 
@@ -797,8 +1039,8 @@ static DWORD WINAPI MainThread(LPVOID)
         int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
         if (sw != g_w || sh != g_h) { NyxLog("screen size changed %d x %d", sw, sh); } // ignore for now
 
-        // When menu is closed, clear once and idle cheaply instead of presenting 3440x1440 every frame.
-        static bool g_wasShown = true;
+        // While the menu is closed keep the overlay click-through, but still render/present
+        // every frame so the real ESP stays visible on the transparent background draw list.
         if (!g_show)
         {
             if (g_clickable)
@@ -810,57 +1052,48 @@ static DWORD WINAPI MainThread(LPVOID)
                 SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
-            if (g_wasShown)
+        }
+        else
+        {
+            // Always update ImGui mouse position from real screen cursor so hover /
+            // reveal glow and hit-testing work even while WS_EX_TRANSPARENT is set.
+            POINT curPt{};
+            GetCursorPos(&curPt);
+            ScreenToClient(g_hwnd, &curPt);
+            const float mx = static_cast<float>(curPt.x);
+            const float my = static_cast<float>(curPt.y);
+
+            const float sc = g_state.uiScale;
+            const float panelW = 800.0f * sc;
+            const float panelH = 600.0f * sc;
+            const bool overPanel =
+                mx >= g_state.windowPos.x - 10.0f && mx <= g_state.windowPos.x + panelW + 10.0f &&
+                my >= g_state.windowPos.y - 10.0f && my <= g_state.windowPos.y + panelH + 10.0f;
+            const bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+
+            // Break the WS_EX_TRANSPARENT <-> WantCaptureMouse deadlock:
+            // disable click-through as soon as the cursor enters the panel rect
+            // (or while dragging / interacting with any popup).
+            static bool g_keepClick = false;
+            if (overPanel && lmbDown) g_keepClick = true;
+            if (!lmbDown) g_keepClick = false;
+
+            bool wantClick = (overPanel || g_keepClick || g_state.showEspEditor || io.WantCaptureMouse);
+            if (wantClick != g_clickable)
             {
-                g_wasShown = false;
-                const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-                g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
-                g_ctx->ClearRenderTargetView(g_rtv, clear);
-                g_swap->Present(0, 0);
+                g_clickable = wantClick;
+                LONG_PTR ex = GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE);
+                if (g_clickable) ex &= ~WS_EX_TRANSPARENT;
+                else             ex |= WS_EX_TRANSPARENT;
+                SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, ex);
+                SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
-            Sleep(10);
-            continue;
-        }
-        g_wasShown = true;
 
-        // Always update ImGui mouse position from real screen cursor so hover /
-        // reveal glow and hit-testing work even while WS_EX_TRANSPARENT is set.
-        POINT curPt{};
-        GetCursorPos(&curPt);
-        ScreenToClient(g_hwnd, &curPt);
-        const float mx = static_cast<float>(curPt.x);
-        const float my = static_cast<float>(curPt.y);
-
-        const float sc = g_state.uiScale;
-        const float panelW = 800.0f * sc;
-        const float panelH = 600.0f * sc;
-        const bool overPanel =
-            mx >= g_state.windowPos.x - 10.0f && mx <= g_state.windowPos.x + panelW + 10.0f &&
-            my >= g_state.windowPos.y - 10.0f && my <= g_state.windowPos.y + panelH + 10.0f;
-        const bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-
-        // Break the WS_EX_TRANSPARENT <-> WantCaptureMouse deadlock:
-        // disable click-through as soon as the cursor enters the panel rect
-        // (or while dragging / interacting with any popup).
-        static bool g_keepClick = false;
-        if (overPanel && lmbDown) g_keepClick = true;
-        if (!lmbDown) g_keepClick = false;
-
-        bool wantClick = (overPanel || g_keepClick || g_state.showEspEditor || io.WantCaptureMouse);
-        if (wantClick != g_clickable)
-        {
-            g_clickable = wantClick;
-            LONG_PTR ex = GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE);
-            if (g_clickable) ex &= ~WS_EX_TRANSPARENT;
-            else             ex |= WS_EX_TRANSPARENT;
-            SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, ex);
-            SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        }
-
-        if (!g_clickable)
-        {
-            io.AddMousePosEvent(mx, my);
+            if (!g_clickable)
+            {
+                io.AddMousePosEvent(mx, my);
+            }
         }
 
         ImGui_ImplDX11_NewFrame();
@@ -869,10 +1102,59 @@ static DWORD WINAPI MainThread(LPVOID)
 
         void* st = GetSettings();
         if (st) SyncFromSettings(st);
-        g_state.open = true;
-        NyxUi_Render(g_state);
-        if (st) SyncToSettings(st);
-        if (g_state.requestClose) { g_state.requestClose = false; g_show = false; NyxLog("requestClose -> hidden"); }
+        EnforceAimReadOnlyOverrides(g_state);
+        EnsureNameRead(st);
+        PushEspConfig(g_state);
+
+        HMODULE client = GetModuleHandleA("NyxCli.dll");
+        if (!client) client = GetModuleHandleA("Client.dll");
+
+        // Aimbot Read Only: read/log-only Mode 1 telemetry (zero memory writes).
+        NyxAimReadOnly_Tick(client, g_state.aimbotReadOnly, g_state.key_aimbotReadOnly);
+        {
+            const NyxAimReadOnlyStatus& ro = NyxAimReadOnly_GetStatus();
+            g_state.aimReadOnlyPhase = ro.phase;
+            g_state.aimReadOnlyTargetId = ro.targetId;
+            g_state.aimReadOnlyAngle = ro.angleDeg;
+            g_state.aimReadOnlyDist = ro.distM;
+            g_state.aimReadOnlyCalibrated = ro.calibrated;
+            g_state.aimReadOnlyStrokes = ro.strokes;
+        }
+
+        if (g_show)
+        {
+            g_state.open = true;
+            NyxUi_Render(g_state);
+            EnforceAimReadOnlyOverrides(g_state);
+            if (st) SyncToSettings(st);
+            if (g_state.requestClose) { g_state.requestClose = false; g_show = false; NyxLog("requestClose -> hidden"); }
+            PushEspConfig(g_state);
+        }
+
+        NyxEsp_Render(client, g_w, g_h);
+
+        // On-screen ADB connection progress card (visible even with the menu closed).
+        {
+            const int adbState = g_adbUiState.load();
+            if (adbState != 0)
+            {
+                const unsigned long long now = GetTickCount64();
+                const unsigned long long t0 = g_adbUiStart.load();
+                const unsigned long long t1 = g_adbUiDone.load();
+                const float elapsed = t0 ? (float)((now - t0) / 1000.0) : 0.0f;
+                const float resultElapsed = (adbState >= 2 && t1) ? (float)((now - t1) / 1000.0) : 0.0f;
+                ImVec2 areaMin(0.0f, 0.0f), areaMax(0.0f, 0.0f);
+                RECT wr{};
+                HWND gameWin = FindBlueStacksWindow();
+                if (gameWin && GetWindowRect(gameWin, &wr) && wr.right > wr.left && wr.bottom > wr.top)
+                {
+                    areaMin = ImVec2((float)wr.left, (float)wr.top);
+                    areaMax = ImVec2((float)wr.right, (float)wr.bottom);
+                }
+                NyxUi_DrawAdbStatus(g_state, adbState, elapsed, resultElapsed, areaMin, areaMax);
+                if (adbState >= 2 && resultElapsed > 2.6f) g_adbUiState.store(0);
+            }
+        }
 
         ImGui::Render();
 

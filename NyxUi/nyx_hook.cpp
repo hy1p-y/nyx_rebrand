@@ -60,7 +60,18 @@ static void LoadSuppressList(bool verbose)
     // Built-in defaults: the old PARAXiT client menu window must never reach the screen,
     // even if the optional %TEMP%\nyxui_suppress.txt file is missing.
     AddSuppress("##External");
+    // The client's notification toast (dragon logo popup on ADB connect). Rules ending
+    // in '*' match a prefix so ##notif0, ##notif1, ... are all suppressed.
+    AddSuppress("##notif*");
     if (verbose) NyxLog("suppress list loaded: %d entries", g_suppressCount);
+}
+
+static bool MatchesSuppress(const char* name, const char* rule)
+{
+    if (!name || !rule || !rule[0]) return false;
+    const size_t n = strlen(rule);
+    if (rule[n - 1] == '*') return strncmp(name, rule, n - 1) == 0;
+    return strcmp(name, rule) == 0;
 }
 
 static void RememberName(const char* name)
@@ -90,7 +101,7 @@ static bool Hooked_igBegin(const char* name, bool* p_open, int flags)
     {
         for (int i = 0; i < g_suppressCount; ++i)
         {
-            if (strcmp(name, g_suppress[i]) == 0)
+            if (MatchesSuppress(name, g_suppress[i]))
             {
                 bool seen = false;
                 for (int k = 0; k < g_suppressedLoggedCount; ++k)

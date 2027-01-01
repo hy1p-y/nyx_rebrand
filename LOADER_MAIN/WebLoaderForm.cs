@@ -167,6 +167,13 @@ public sealed class WebLoaderForm : Form
             catch { }
             InjectDll("LOADER_MAIN.AotBst.dll", "AotBst.dll");
             InjectDll("LOADER_MAIN.cimgui.dll", "cimgui.dll");
+            // Mode-5 host-input aim loads interception.dll from NyxUi.dll's directory (%TEMP%).
+            try
+            {
+                ExtractEmbeddedResource("LOADER_MAIN.interception.dll",
+                    Path.Combine(Path.GetTempPath(), "interception.dll"));
+            }
+            catch { }
             InjectDll("LOADER_MAIN.NyxUi.dll", "NyxUi.dll");
         }
         catch (UnauthorizedAccessException ex)

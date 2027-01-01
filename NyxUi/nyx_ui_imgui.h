@@ -150,6 +150,14 @@ struct NyxUiState {
     // 1:1 Config Toggles (matched to ui_map.json / ui_spec.txt)
     // ----------------------------------------------------------------
     // Aim tab
+    bool aimbotReadOnly         = false; // Aimbot Read Only (old AIM+ mode 1 rot, dry-run read/log)
+    // Runtime read-only telemetry mirrored by the overlay for the Aim tab status line.
+    int aimReadOnlyPhase        = 0;     // 0 off, 1 key up, 2 no game state, 3 no target, 4 tracking
+    uint32_t aimReadOnlyTargetId = 0;
+    float aimReadOnlyAngle      = 0.0f;
+    float aimReadOnlyDist       = 0.0f;
+    int aimReadOnlyCalibrated   = 0;
+    unsigned long long aimReadOnlyStrokes = 0;
     bool kcsafeSilentAim        = true;
     bool UnlimitedAmmo          = false;
     bool RapidFire              = false;
@@ -170,6 +178,7 @@ struct NyxUiState {
     bool ESPHealth              = true;
     bool ESPHealthText          = true;
     bool ESPSkeleton            = true;
+    bool ESPBoxFilled           = false;
     bool espdistance            = true;
     bool EspWeapon              = true;
     bool ESPRGB                 = false;
@@ -244,7 +253,8 @@ struct NyxUiState {
     // ----------------------------------------------------------------
     int aimMode                 = 0;
     int ESPLinePosition         = 0;
-    int ESPBoxStyle             = 0;
+    int ESPLineStyle            = 0; // 0=Line, 1=Curved, 2=Stairs
+    int ESPBoxStyle             = 1; // Full box (old panel's "ESP Box" V1); 0=Cornered maps to old V2
     int ESPBoxMode              = 4; // Dynamic (0..4 mapped below)
     int EspNameAnchor           = 5; // "Top of box"
     int EspDistanceAnchor       = 6; // "Bottom of box"
@@ -262,15 +272,19 @@ struct NyxUiState {
     float EspSnapLineEndOffsetPx    = 0.0f;
     float EspDistanceOffsetPx       = 4.0f;
     float iconsize                  = 18.0f; // 10 .. 32 px
+    float EspDrawDistance            = 100.0f; // max ESP draw range (settings+0x64, 0..100)
+    float ESPLineWidth               = 1.5f;   // old EsplineWidth
 
     // ----------------------------------------------------------------
     // Colours (1:1 config keys; RGBA 0..1)
     // ----------------------------------------------------------------
-    ImVec4 ESPLineColor         = ImVec4(0.937f, 0.137f, 0.235f, 1.0f); // #EF233C
-    ImVec4 ESPBoxColor          = ImVec4(1.000f, 0.894f, 0.902f, 1.0f); // #FFE4E6
+    // Old panel ESP defaults (v193 main.cpp / Complementos.h): white line, box, name,
+    // bones and distance; pure green health bar.
+    ImVec4 ESPLineColor         = ImVec4(1.000f, 1.000f, 1.000f, 1.0f); // #FFFFFF
+    ImVec4 ESPBoxColor          = ImVec4(1.000f, 1.000f, 1.000f, 1.0f); // #FFFFFF
     ImVec4 ESPNameColor         = ImVec4(1.000f, 1.000f, 1.000f, 1.0f); // #FFFFFF
-    ImVec4 ESPHealthColor       = ImVec4(0.204f, 0.827f, 0.600f, 1.0f); // #34D399
-    ImVec4 ESPSkeletonColor     = ImVec4(1.000f, 0.420f, 0.506f, 1.0f); // #FF6B81
+    ImVec4 ESPHealthColor       = ImVec4(0.000f, 1.000f, 0.000f, 1.0f); // #00FF00
+    ImVec4 ESPSkeletonColor     = ImVec4(1.000f, 1.000f, 1.000f, 1.0f); // #FFFFFF
     ImVec4 AimTrackLineColor    = ImVec4(0.984f, 0.573f, 0.235f, 1.0f); // #FB923C
     ImVec4 HackerTagColor       = ImVec4(0.957f, 0.247f, 0.369f, 1.0f); // #F43F5E
     ImVec4 FOVColor             = ImVec4(0.937f, 0.137f, 0.235f, 1.0f); // #EF233C
@@ -280,6 +294,7 @@ struct NyxUiState {
     // ----------------------------------------------------------------
     // Keybinds (Win32 VK_* codes; 0 = unbound)
     // ----------------------------------------------------------------
+    int key_aimbotReadOnly      = 0x01; // VK_LBUTTON (old AIM+ mode 1 default)
     int key_enableAimBot        = 0;
     int key_AimBotRage          = 0;
     int key_kcbrutasilnetaim    = 0;
@@ -311,17 +326,10 @@ void NyxUi_Notify(NyxUiState& s, const char* title, const char* message, NyxToas
 void NyxUi_DrawWatermark(const NyxUiState& s);
 void NyxUi_DrawToasts(NyxUiState& s);
 
-// 2D Preview / ImDrawList Visual Helpers (uses the exact anchors & colours above)
-void NyxEsp_DrawFOVCircle(ImDrawList* dl, ImVec2 center, float radiusPx, ImU32 color, float thickness = 1.3f);
-void NyxEsp_DrawSnapLine(ImDrawList* dl, ImVec2 screenSize, ImVec2 targetPos, int positionEnum,
-                         float startOffsetPx, float endOffsetPx, ImU32 color, float thickness = 1.5f);
-void NyxEsp_DrawBox(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxMax, int styleEnum, ImU32 color, float thickness = 1.8f);
-void NyxEsp_DrawSkeleton(ImDrawList* dl, const ImVec2* joints11, ImU32 color, float thickness = 1.8f);
-void NyxEsp_DrawHealthBar(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxMax, float hpRatio,
-                          int anchorEnum, float offsetPx, ImU32 fillColor, bool drawText,
-                          ImFont* font, float fontSize);
-void NyxEsp_DrawAnchoredText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxMax, const char* text,
-                             int anchorEnum, float offsetPx, ImU32 color, ImFont* font, float fontSize);
-void NyxEsp_DrawWeaponTag(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxMax, const char* weaponLabel,
-                          int anchorEnum, float offsetPx, float iconSizePx, ImU32 color,
-                          ImFont* font, float fontSize);
+// Smooth on-screen ADB connection card (foreground draw list, visible even when the
+// panel is closed). status: 0=hidden, 1=connecting, 2=connected, 3=failed.
+// areaMin/areaMax = emulator game viewport rect on screen (falls back to full display).
+void NyxUi_DrawAdbStatus(const NyxUiState& s, int status, float elapsedSec, float resultSec,
+                         ImVec2 areaMin, ImVec2 areaMax);
+
+
